@@ -1,4 +1,3 @@
-
 """A short, guided desktop workflow for the coursework demo."""
 
 import shutil
@@ -136,7 +135,9 @@ class EasyWindow(QWidget):
             "and never replaces existing files."
         )
         self.status.setWordWrap(True)
-        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         self.status.setMinimumHeight(112)
         self.status.setStyleSheet("padding: 10px; border: 1px solid palette(mid);")
         layout.addWidget(self.status, 1)
@@ -191,6 +192,7 @@ class EasyWindow(QWidget):
             self.status.setText(str(value))
         else:
             self.status.setText(f"Could not complete: {value}")
+
     def _task_finished(self) -> None:
         self.task = None
         self._set_busy(False)
@@ -433,6 +435,10 @@ class EasyWindow(QWidget):
 
 
 def launch(*, smoke: bool = False) -> None:
+    from securedoc.gui.desktop import prefer_wayland
+
+    if QApplication.instance() is None:
+        prefer_wayland()
     app = QApplication.instance() or QApplication([])
     app.setApplicationName("SecureDoc Nepal")
     window = EasyWindow()
