@@ -630,12 +630,7 @@ class Desktop(QWidget):
 
 
 def launch(*, smoke: bool = False) -> None:
-    if QApplication.instance() is None:
-        prefer_wayland()
-    app = QApplication.instance() or QApplication([])
-    app.setApplicationName("SecureDoc Nepal")
-    window = Desktop()
-    window.show()
-    if smoke:
-        QTimer.singleShot(500, app.quit)
-    app.exec()
+    """Open the guided screen; the detailed workspace remains under Advanced tools."""
+    from securedoc.gui.simple import launch as launch_easy
+
+    launch_easy(smoke=smoke)
