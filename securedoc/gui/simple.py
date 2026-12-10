@@ -1,10 +1,10 @@
 
 """A short, guided desktop workflow for the coursework demo."""
 
-from dataclasses import dataclass
-from pathlib import Path
 import shutil
 import tempfile
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QThread, Qt, QTimer, Signal
@@ -169,11 +169,11 @@ class EasyWindow(QWidget):
         task = Task(operation, self)
         self.task = task
         task.finished_result.connect(self._finish)
+        task.finished.connect(self._task_finished)
         task.finished.connect(task.deleteLater)
         task.start()
 
     def _finish(self, success: bool, value: object) -> None:
-        self.task = None
         if success and isinstance(value, DemoFiles):
             self.demo = value
             folder = value.folder
@@ -191,6 +191,8 @@ class EasyWindow(QWidget):
             self.status.setText(str(value))
         else:
             self.status.setText(f"Could not complete: {value}")
+    def _task_finished(self) -> None:
+        self.task = None
         self._set_busy(False)
 
     def run_demo(self) -> None:
