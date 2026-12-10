@@ -34,6 +34,10 @@ rejected tampering, untrusted certificates, replay, and revocation. It uses
 synthetic identities and documents. To reproduce the command-line workflow,
 run `python -m examples.coursework_cli_demo` from the repository root.
 
+## Quick start for beginners
+
+The desktop app now opens Easy mode by default. Use the [beginner quick-start guide](docs/QUICK_START.md) for copy-and-paste setup steps. Click **Set up and run example** to create a local practice CA and identities, protect a sample, check its signature, and open it. For detailed controls, click **Advanced tools**.
+
 ## Installation
 
 Use Python 3.11+; `requirements.txt` installs PySide6-Essentials (Qt Widgets)
@@ -103,11 +107,13 @@ The receiver requires the package signer to match the authenticated TLS client
 and stores the package under a content-derived filename. A fresh challenge is
 used for each connection. This is a one-shot demo, not a public file service.
 
-Use `python app.py <command> --help` for individual options. The GUI follows
-the same file workflow: Create root → Issue identity → Protect → Open → Verify.
-The GUI uses a signed CRL for signing, opening and verify-only checks. In the GUI,
-"Show file fingerprint" does not automatically trust the root; enter the pin
-you confirmed independently. All saved outputs refuse to overwrite existing
+Use `python app.py <command> --help` for individual options. The default
+desktop screen is Easy mode: run the complete example with one demo password,
+then use the buttons to protect, open, or check your own package. Click
+**Advanced tools** to use the detailed five-page interface. That interface uses
+a signed CRL for signing, opening, and verify-only checks. Its "Show file
+fingerprint" button does not establish trust; independently confirm the pin
+before entering it. All saved outputs refuse to overwrite existing
 files, including decrypted documents. A package is limited to a 16 MiB
 plaintext and a 24 MiB `.sdoc` file; both CLI and GUI use the same bounds.
 The Appearance selector defaults to System: Qt keeps the desktop's native
