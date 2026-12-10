@@ -32,6 +32,7 @@ from securedoc.services.workflows import (
     protect_file,
     recover_file,
     root_fingerprint,
+    verify_file,
 )
 from securedoc.utils.exceptions import SecureDocError
 
@@ -40,12 +41,14 @@ PAGES = (
     ("Issue identity", "key-round", "Issue certificate"),
     ("Protect file", "file-lock", "Protect document"),
     ("Open file", "lock-keyhole", "Verify & decrypt"),
+    ("Verify signature", "shield-check", "Verify without decrypting"),
 )
 
 FIELDS = (
     (
         ("New root key", "ca_key", "save"),
         ("New root certificate", "ca_cert", "save"),
+        ("New root CRL", "ca_crl", "save"),
         ("New key password", "ca_password", "password"),
     ),
     (
@@ -72,6 +75,10 @@ FIELDS = (
         ("Recipient certificate", "open_cert", "open"),
         ("Recipient password", "open_password", "password"),
     ),
+    (
+        (".sdoc package", "verify_in", "open"),
+        ("Expected signer fingerprint (optional)", "verify_signer", "optional"),
+    ),
 )
 
 DESCRIPTIONS = (
@@ -82,6 +89,7 @@ DESCRIPTIONS = (
     "Choose the signer's key and the recipient's public certificate. "
     "Maximum document size: 16 MiB.",
     "Choose a new output path. No plaintext is saved unless all checks pass.",
+    "Check the signature and current certificate trust without decrypting the file.",
 )
 
 COLORS = {
@@ -184,7 +192,10 @@ class Worker(QObject):
         try:
             if self.action == 0:
                 fingerprint = initialize_ca(
-                    Path(v["ca_key"]), Path(v["ca_cert"]), v["ca_password"]
+                    Path(v["ca_key"]),
+                    Path(v["ca_cert"]),
+                    v["ca_password"],
+                    Path(v["ca_crl"]),
                 )
                 message = (
                     "Root created. Confirm and record this fingerprint "
@@ -216,9 +227,10 @@ class Worker(QObject):
                     root,
                     pin,
                     v["seal_password"],
+                    crl_path=Path(v["crl"]),
                 )
                 message = "Signed and encrypted package saved."
-            else:
+            elif self.action == 3:
                 name = recover_file(
                     Path(v["open_in"]),
                     Path(v["open_out"]),
@@ -227,9 +239,22 @@ class Worker(QObject):
                     root,
                     pin,
                     v["open_password"],
+                    crl_path=Path(v["crl"]),
                 )
                 message = (
                     f"Verified, decrypted and saved. Package document name: {name}"
+                )
+            elif self.action == 4:
+                result = verify_file(
+                    Path(v["verify_in"]),
+                    root,
+                    pin,
+                    crl_path=Path(v["crl"]),
+                    expected_signer=v["verify_signer"] or None,
+                )
+                message = (
+                    "Signature and current trust verified without decrypting. "
+                    f"Signer: {result.signer_subject}; file: {result.filename}"
                 )
             self.completed.emit(True, message)
         except (SecureDocError, OSError) as exc:
@@ -359,6 +384,9 @@ class Desktop(QWidget):
         )
         self.root_pin = self._field(
             trust_layout, "Trusted SHA-256 fingerprint", "root_pin", "text"
+        )
+        self.crl_path = self._field(
+            trust_layout, "Current signed certificate revocation list", "crl", "open"
         )
         self.root_pin.setPlaceholderText(
             "64 hexadecimal characters from a separate trusted channel"
@@ -491,14 +519,22 @@ class Desktop(QWidget):
             )
             for _, key, kind in fields
         }
+        if index in (2, 3, 4):
+            values["crl"] = self.crl_path.text().strip()
         for _, key, kind in fields:
             if kind == "password":
                 self.inputs[key].clear()
-        missing = [label for label, key, _ in fields if not values[key]]
+        missing = [
+            label
+            for label, key, kind in fields
+            if kind != "optional" and not values[key]
+        ]
         if index != 0 and (
             not self.root_cert.text().strip() or not self.root_pin.text().strip()
         ):
             missing.append("Trusted root certificate and fingerprint")
+        if index in (2, 3, 4) and not self.crl_path.text().strip():
+            missing.append("Current signed certificate revocation list")
         if missing:
             self.status.setText("Complete: " + ", ".join(missing))
             first = next(

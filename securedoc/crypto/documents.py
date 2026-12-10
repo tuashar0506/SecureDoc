@@ -6,8 +6,10 @@ tag authenticates the same metadata before any plaintext is returned.
 
 import base64
 import binascii
+import hmac
 import json
 import os
+from dataclasses import dataclass
 from pathlib import PurePath
 
 from cryptography import x509
@@ -94,13 +96,23 @@ def seal_document(
     recipient: x509.Certificate,
     root: x509.Certificate,
     root_fingerprint: str,
+    *,
+    revoked_serials: frozenset[int] = frozenset(),
 ) -> bytes:
     """Encrypt and sign in memory; output can be saved to a .sdoc file."""
     if not isinstance(data, bytes) or not 0 <= len(data) <= MAX_DOCUMENT_BYTES:
         raise DocumentError("Document exceeds the 16 MiB limit.")
     filename = _check_filename(filename)
-    validate_certificate(signer, root, root_fingerprint, purpose="sign")
-    validate_certificate(recipient, root, root_fingerprint, purpose="encrypt")
+    validate_certificate(
+        signer, root, root_fingerprint, purpose="sign", revoked_serials=revoked_serials
+    )
+    validate_certificate(
+        recipient,
+        root,
+        root_fingerprint,
+        purpose="encrypt",
+        revoked_serials=revoked_serials,
+    )
     if (
         not isinstance(signer_key, rsa.RSAPrivateKey)
         or signer_key.public_key().public_numbers()
@@ -137,14 +149,23 @@ def seal_document(
     return result
 
 
-def open_document(
+@dataclass(frozen=True)
+class VerificationResult:
+    """Signature plus current local trust result, without plaintext or keys."""
+
+    filename: str
+    signer_subject: str
+    signer_fingerprint: str
+    recipient_fingerprint: str
+
+
+def _verified_package(
     package: bytes,
-    recipient_key: rsa.RSAPrivateKey,
-    recipient: x509.Certificate,
     root: x509.Certificate,
     root_fingerprint: str,
-) -> tuple[str, bytes]:
-    """Verify signer AND pinned root, then decrypt; return no unauthenticated data."""
+    revoked_serials: frozenset[int],
+    expected_signer: str | None = None,
+) -> tuple[dict, x509.Certificate]:
     if not isinstance(package, bytes) or not 0 < len(package) <= MAX_PACKAGE_BYTES:
         raise DocumentError("Document package is empty or too large.")
     try:
@@ -158,29 +179,29 @@ def open_document(
         or body["version"] != 1
     ):
         raise DocumentError("Unsupported document package fields or version.")
-    filename = _check_filename(body["filename"])
+    _check_filename(body["filename"])
     try:
         sender = load_certificate(_decode(body["sender"], 64 * 1024))
-        validate_certificate(sender, root, root_fingerprint, purpose="sign")
-        validate_certificate(recipient, root, root_fingerprint, purpose="encrypt")
+        validate_certificate(
+            sender,
+            root,
+            root_fingerprint,
+            purpose="sign",
+            revoked_serials=revoked_serials,
+        )
     except CertificateError as exc:
         raise DocumentError("Document certificate or trusted root is invalid.") from exc
-    if (
-        not isinstance(recipient_key, rsa.RSAPrivateKey)
-        or recipient_key.public_key().public_numbers()
-        != recipient.public_key().public_numbers()
-        or body["recipient"] != certificate_fingerprint(recipient)
-    ):
-        raise DocumentError(
-            "Document is not addressed to this recipient key and certificate."
-        )
     nonce = _decode(body["nonce"], 12)
     wrapped = _decode(body["wrapped_key"], 1024)
     ciphertext = _decode(body["ciphertext"], MAX_DOCUMENT_BYTES + 16)
     signature = _decode(body["signature"], 1024)
     if (
         len(nonce) != 12
-        or len(wrapped) != recipient_key.key_size // 8
+        or not 384 <= len(wrapped) <= 1024
+        or len(ciphertext) < 16
+        or not isinstance(body["recipient"], str)
+        or len(body["recipient"]) != 64
+        or any(c not in "0123456789ABCDEF" for c in body["recipient"])
         or len(signature) != sender.public_key().key_size // 8
     ):
         raise DocumentError("Invalid cryptographic field size.")
@@ -194,6 +215,75 @@ def open_document(
         )
     except InvalidSignature as exc:
         raise DocumentError("Document signature is invalid.") from exc
+    if expected_signer is not None and not hmac.compare_digest(
+        certificate_fingerprint(sender), expected_signer.upper()
+    ):
+        raise DocumentError("Signer fingerprint does not match the expected identity.")
+    return body, sender
+
+
+def verify_document(
+    package: bytes,
+    root: x509.Certificate,
+    root_fingerprint: str,
+    *,
+    revoked_serials: frozenset[int] = frozenset(),
+    expected_signer: str | None = None,
+) -> VerificationResult:
+    """Verify signed ciphertext and the signer; does not check the GCM tag.
+
+    This operation needs no recipient private key. Success establishes the
+    current signer trust under the supplied policy, not historical identity.
+    Only decryption can establish that the ciphertext's GCM tag is correct.
+    """
+    body, sender = _verified_package(
+        package, root, root_fingerprint, revoked_serials, expected_signer
+    )
+    return VerificationResult(
+        body["filename"],
+        sender.subject.rfc4514_string(),
+        certificate_fingerprint(sender),
+        body["recipient"],
+    )
+
+
+def open_document(
+    package: bytes,
+    recipient_key: rsa.RSAPrivateKey,
+    recipient: x509.Certificate,
+    root: x509.Certificate,
+    root_fingerprint: str,
+    *,
+    revoked_serials: frozenset[int] = frozenset(),
+) -> tuple[str, bytes]:
+    """Check current trust, signature and recipient before authenticated decryption."""
+    body, _sender = _verified_package(package, root, root_fingerprint, revoked_serials)
+    try:
+        validate_certificate(
+            recipient,
+            root,
+            root_fingerprint,
+            purpose="encrypt",
+            revoked_serials=revoked_serials,
+        )
+    except CertificateError as exc:
+        raise DocumentError("Recipient certificate is not currently trusted.") from exc
+    if (
+        not isinstance(recipient_key, rsa.RSAPrivateKey)
+        or recipient_key.public_key().public_numbers()
+        != recipient.public_key().public_numbers()
+        or body["recipient"] != certificate_fingerprint(recipient)
+    ):
+        raise DocumentError(
+            "Document is not addressed to this recipient key and certificate."
+        )
+    filename = body["filename"]
+    nonce = _decode(body["nonce"], 12)
+    wrapped = _decode(body["wrapped_key"], 1024)
+    ciphertext = _decode(body["ciphertext"], MAX_DOCUMENT_BYTES + 16)
+    if len(wrapped) != recipient_key.key_size // 8:
+        raise DocumentError("Invalid wrapped key size.")
+    signed = {k: v for k, v in body.items() if k != "signature"}
     try:
         key = recipient_key.decrypt(
             wrapped,

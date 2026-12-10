@@ -17,14 +17,17 @@ from securedoc.crypto.certificates import (
 from securedoc.crypto.documents import (
     MAX_DOCUMENT_BYTES,
     MAX_PACKAGE_BYTES,
+    VerificationResult,
     open_document,
     seal_document,
+    verify_document,
 )
 from securedoc.crypto.key_manager import (
     generate_rsa_private_key,
     load_private_key,
     save_private_key,
 )
+from securedoc.security.revocation import MAX_CRL_BYTES, issue_crl, validate_crl
 from securedoc.utils.exceptions import CertificateError, DocumentError
 
 
@@ -76,17 +79,24 @@ def _pinned_root(path: Path, pin: str) -> x509.Certificate:
     return root
 
 
-def initialize_ca(key_path: Path, cert_path: Path, password: str) -> str:
+def initialize_ca(
+    key_path: Path, cert_path: Path, password: str, crl_path: Path | None = None
+) -> str:
     """Create an encrypted root key and a public certificate; return its pin."""
-    if Path(key_path) == Path(cert_path) or any(
-        Path(path).exists() for path in (key_path, cert_path)
-    ):
+    paths = [Path(key_path), Path(cert_path)]
+    if crl_path is not None:
+        paths.append(Path(crl_path))
+    if len(set(paths)) != len(paths) or any(path.exists() for path in paths):
         raise DocumentError("Choose two different, unused output paths.")
     key = generate_rsa_private_key()
     cert = create_root_ca(key)
+    pin = certificate_fingerprint(cert)
+    crl = issue_crl(cert, key, pin) if crl_path is not None else None
     save_private_key(key, Path(key_path), password)
     _save_new(Path(cert_path), serialize_certificate(cert), mode=0o644)
-    return certificate_fingerprint(cert)
+    if crl is not None:
+        _save_new(Path(crl_path), crl, mode=0o644)
+    return pin
 
 
 def issue_identity(
@@ -125,6 +135,8 @@ def protect_file(
     root_cert_path: Path,
     root_pin: str,
     password: str,
+    *,
+    crl_path: Path | None = None,
 ) -> None:
     """Save authenticated, encrypted .sdoc; source is read but never changed."""
     if Path(destination).suffix.lower() != ".sdoc":
@@ -141,6 +153,7 @@ def protect_file(
         recipient,
         root,
         root_pin,
+        revoked_serials=read_revocations(crl_path, root, root_pin),
     )
     _save_new(destination, package)
 
@@ -153,13 +166,71 @@ def recover_file(
     root_cert_path: Path,
     root_pin: str,
     password: str,
+    *,
+    crl_path: Path | None = None,
 ) -> str:
     """Save plaintext only after certificate, signature and GCM checks succeed."""
     root = _pinned_root(root_cert_path, root_pin)
     recipient = read_certificate(recipient_cert_path)
     recipient_key = load_private_key(recipient_key_path, password)
     name, data = open_document(
-        _read(source, MAX_PACKAGE_BYTES), recipient_key, recipient, root, root_pin
+        _read(source, MAX_PACKAGE_BYTES),
+        recipient_key,
+        recipient,
+        root,
+        root_pin,
+        revoked_serials=read_revocations(crl_path, root, root_pin),
     )
     _save_new(destination, data)
     return name
+
+
+def read_revocations(
+    crl_path: Path | None, root: x509.Certificate, root_pin: str
+) -> frozenset[int]:
+    if crl_path is None:
+        return frozenset()
+    crl = validate_crl(_read(crl_path, MAX_CRL_BYTES), root, root_pin)
+    return frozenset(entry.serial_number for entry in crl)
+
+
+def publish_crl(
+    root_key_path: Path,
+    root_cert_path: Path,
+    root_pin: str,
+    password: str,
+    destination: Path,
+    *,
+    previous_path: Path | None = None,
+    revoke_paths: tuple[Path, ...] = (),
+    valid_days: int = 7,
+) -> None:
+    root = _pinned_root(root_cert_path, root_pin)
+    key = load_private_key(root_key_path, password)
+    pem = issue_crl(
+        root,
+        key,
+        root_pin,
+        revoked=tuple(read_certificate(p) for p in revoke_paths),
+        previous=_read(previous_path, MAX_CRL_BYTES) if previous_path else None,
+        valid_days=valid_days,
+    )
+    _save_new(destination, pem, mode=0o644)
+
+
+def verify_file(
+    source: Path,
+    root_cert_path: Path,
+    root_pin: str,
+    *,
+    crl_path: Path | None = None,
+    expected_signer: str | None = None,
+) -> VerificationResult:
+    root = _pinned_root(root_cert_path, root_pin)
+    return verify_document(
+        _read(source, MAX_PACKAGE_BYTES),
+        root,
+        root_pin,
+        revoked_serials=read_revocations(crl_path, root, root_pin),
+        expected_signer=expected_signer,
+    )

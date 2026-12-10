@@ -28,8 +28,8 @@ def test_pages_theme_and_trust_are_explicit(app) -> None:
 
     original = QPalette(app.palette())
     window = Desktop()
-    assert len(window.nav) == 4
-    assert len(window.actions) == 4
+    assert len(window.nav) == 5
+    assert len(window.actions) == 5
     assert not window.trust.isVisible()
     window.show()
     window.select_page(2)
@@ -124,12 +124,14 @@ def test_submitted_password_is_cleared_and_result_returned(app, monkeypatch, tmp
     monkeypatch.setattr(
         desktop,
         "initialize_ca",
-        lambda key, cert, password: seen.append((key, cert, password)) or "A" * 64,
+        lambda key, cert, password, crl: seen.append((key, cert, password, crl))
+        or "A" * 64,
     )
     monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
     window = desktop.Desktop()
     window.inputs["ca_key"].setText(str(tmp_path / "root.key"))
     window.inputs["ca_cert"].setText(str(tmp_path / "root.pem"))
+    window.inputs["ca_crl"].setText(str(tmp_path / "root.crl"))
     window.inputs["ca_password"].setText("example-password")
     window.start(0)
     assert window.inputs["ca_password"].text() == ""
@@ -139,7 +141,14 @@ def test_submitted_password_is_cleared_and_result_returned(app, monkeypatch, tmp
     loop.exec()
     app.processEvents()
     assert window._thread is None
-    assert seen == [(tmp_path / "root.key", tmp_path / "root.pem", "example-password")]
+    assert seen == [
+        (
+            tmp_path / "root.key",
+            tmp_path / "root.pem",
+            "example-password",
+            tmp_path / "root.crl",
+        )
+    ]
     assert "independently" in window.status.text()
     window.close()
 
@@ -176,7 +185,7 @@ def test_worker_reports_rejection_without_success(app, monkeypatch, tmp_path) ->
     from securedoc.gui import desktop
     from securedoc.utils.exceptions import DocumentError
 
-    def reject(*args):
+    def reject(*args, **kwargs):
         raise DocumentError("Authentication failed.")
 
     monkeypatch.setattr(desktop, "recover_file", reject)
@@ -186,6 +195,7 @@ def test_worker_reports_rejection_without_success(app, monkeypatch, tmp_path) ->
         "open_key": str(tmp_path / "user.key"),
         "open_cert": str(tmp_path / "user.pem"),
         "open_password": "wrong-password",
+        "crl": str(tmp_path / "root.crl"),
     }
     worker = desktop.Worker(3, values, str(tmp_path / "root.pem"), "A" * 64)
     messages = []
@@ -217,6 +227,7 @@ def test_real_gui_workflows_and_rejected_open(app, tmp_path) -> None:
         {
             "ca_key": str(root_key),
             "ca_cert": str(root_cert),
+            "ca_crl": str(tmp_path / "root.crl"),
             "ca_password": ca_password,
         },
     )
@@ -254,6 +265,7 @@ def test_real_gui_workflows_and_rejected_open(app, tmp_path) -> None:
             "seal_cert": str(tmp_path / "sender.pem"),
             "seal_recipient": str(tmp_path / "recipient.pem"),
             "seal_password": sender_password,
+            "crl": str(tmp_path / "root.crl"),
         },
         str(root_cert),
         pin,
@@ -267,6 +279,7 @@ def test_real_gui_workflows_and_rejected_open(app, tmp_path) -> None:
         "open_key": str(tmp_path / "recipient.key"),
         "open_cert": str(tmp_path / "recipient.pem"),
         "open_password": recipient_password,
+        "crl": str(tmp_path / "root.crl"),
     }
     for changes, trusted_pin in (
         ({"open_password": "wrong-password"}, pin),

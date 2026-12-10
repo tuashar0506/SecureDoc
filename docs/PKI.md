@@ -3,9 +3,9 @@
 **Status:** Real root and user-certificate issuance is implemented in
 `securedoc/crypto/certificates.py`. Direct-issuer chain, date, signature and
 purpose checks under a manually pinned root are in `securedoc/security/trust.py`.
-Revocation enforcement and independent identity verification are **not**
-implemented. The Tk interface exists but its display behavior is not tested
-in this Linux Python environment. Do not use generated certificates as evidence
+Signed local CRL issuance and enforcement are implemented in
+`securedoc/security/revocation.py`. Independent identity verification is **not**
+implemented. Do not use generated certificates as evidence
 of real-world identity until an explicit, documented identity-verification
 process and trust decision exist.
 
@@ -32,9 +32,13 @@ The password-encrypted CA private-key **storage** belongs to the existing
 a bounded PEM, and `certificate_fingerprint()` returns a SHA-256 fingerprint.
 **Parsing and fingerprinting never mean trusted.** The current direct-issuer
 validator checks a caller-provided SHA-256 root pin, self-signature, issuer,
-signature, dates, RSA strength and key usage. A caller may pass revoked serials
-in memory, but no persistent revocation store or CRL is enforced. Therefore
-validation alone does not establish current non-revocation or real-world identity.
+signature, dates, RSA strength and key usage. The application creates and
+checks signed, numbered CRLs, enforces their seven-day validity, and rejects
+listed end-entity serial numbers during signing, verification, opening and TLS
+transfer. A current CRL must be provided to the app. Distribution is manual:
+a valid older CRL can be replayed until it expires because the offline tool has
+no online freshness service or shared monotonic CRL-number store. Root
+compromise requires removing or replacing the pinned root out of band.
 
 ## In-memory learning example
 
@@ -50,6 +54,9 @@ established.`, followed by 64 hexadecimal characters. This checks issuance
 under the generated root, **not**
 whether a recipient has decided to trust that root or Alice's real identity.
 
+For full simulated file workflows and revocation checks, run
+`python examples/use_case_demo.py`.
+
 ## Limits and threats
 
 - This is an offline local CA, not a Nepalese government or public CA.
@@ -58,8 +65,8 @@ whether a recipient has decided to trust that root or Alice's real identity.
 - Issuance does not verify the identity of the named person or organization.
 - Compromise of the CA private key defeats this CA's identity assertions.
 - A weak private-key password reduces protection even when stored encrypted.
-- There is no CRL, persistent revocation store, intermediate chain builder,
-  or identity database. The GUI has not been display-tested on all platforms.
+- CRL freshness and distribution remain administrator responsibilities; there
+  is no online responder, intermediate chain builder or identity database.
 - Generated certificates in tests remain in memory. No private-key PEM or
   generated certificates are committed as fixtures.
 

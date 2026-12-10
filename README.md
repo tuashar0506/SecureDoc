@@ -10,19 +10,29 @@ on native hardware before relying on them; a workflow file is not a test result.
 
 | Status | Capability |
 | --- | --- |
-| Implemented and locally tested | Password-encrypted RSA-3072 keys; X.509 local root and user issuance; SHA-256 root fingerprint pinning and direct-issuer/validity/key-usage checks; RSA-PSS/SHA-256 package signatures; fresh AES-256-GCM document encryption and RSA-OAEP/SHA-256 recipient key wrapping; bounded `.sdoc` parser; exclusive file writes; shared CLI/file workflows |
+| Implemented and locally tested | Password-encrypted RSA-3072 keys; X.509 local root and user issuance; SHA-256 root fingerprint pinning; signed, expiring X.509 CRLs enforced during signing, verification and opening; RSA-PSS/SHA-256 package signatures with a verify-only workflow; fresh AES-256-GCM document encryption and RSA-OAEP/SHA-256 recipient key wrapping; bounded `.sdoc` parser; exclusive file writes; mutual TLS 1.3 package transfer with certificate pins, fresh challenges and duplicate-package rejection |
 | Implemented, native display unverified on this host | PySide6/Qt Widgets desktop interface with native System mode, explicit light/dark modes, bundled Lucide/Tabler/Heroicons SVGs, and the same shared workflows; Wayland is preferred in detected Wayland sessions |
 | Locally checked offscreen, native display unverified | Linux PyInstaller GUI and CLI bundles built and smoke-tested with temporary host libraries outside the repository; Windows/macOS builds and full native GUI workflows still need verification; tag-triggered **draft prereleases only** |
-| Not implemented | Online identity verification, persistent revocation/CRL enforcement, authenticated network request replay tracking, X25519 forward secrecy, multi-recipient encryption, native code signing/notarization, Security Lab |
+| Not implemented | Online identity verification or online CRL freshness, true forward secrecy for documents stored in `.sdoc`, multi-recipient encryption, CA key rotation, native code signing/notarization, and an interactive transfer page in the GUI |
 
 Certificate issuance, a valid document signature, and a selected root fingerprint
 **do not prove** who actually used a key, that a root was honestly distributed,
 or that a certificate has not been revoked. No legal non-repudiation is claimed.
-Static RSA file encryption does **not** provide forward secrecy. The format is
+TLS 1.3 transfer uses a fresh ephemeral handshake and no session tickets or
+early data, providing forward secrecy for that connection. Static RSA file
+encryption does **not** provide forward secrecy for saved `.sdoc` files. The format is
 one signed and encrypted document for one recipient; metadata (original filename,
 sender certificate and recipient fingerprint) is **visible** in the package,
 though signed and authenticated. Do not commit generated keys, certificates,
 documents, `.sdoc` files or audit data.
+
+## Video demonstration
+
+The [SecureDoc coursework demo](docs/SecureDoc_Demo.mp4) shows certificate
+issuance, signing and encryption, verification, transfer over TLS 1.3, and
+rejected tampering, untrusted certificates, replay, and revocation. It uses
+synthetic identities and documents. To reproduce the command-line workflow,
+run `python -m examples.coursework_cli_demo` from the repository root.
 
 ## Installation
 
@@ -57,16 +67,45 @@ your home directory. The commands below assume the shell is in a directory for
 root fingerprint confirmed through a trusted *independent* channel.
 
 ```sh
-python app.py init-ca --key root.key --cert root.pem
+python app.py init-ca --key root.key --cert root.pem --crl root.crl
 python app.py fingerprint root.pem
 python app.py issue --root-key root.key --root-cert root.pem --root-pin PIN --name Alice --organization Demo --key alice.key --cert alice.pem
 python app.py issue --root-key root.key --root-cert root.pem --root-pin PIN --name Bob --organization Demo --key bob.key --cert bob.pem
-python app.py seal report.txt report.sdoc --signer-key alice.key --signer-cert alice.pem --recipient-cert bob.pem --root-cert root.pem --root-pin PIN
-python app.py open report.sdoc restored.txt --recipient-key bob.key --recipient-cert bob.pem --root-cert root.pem --root-pin PIN
+python app.py seal report.txt report.sdoc --signer-key alice.key --signer-cert alice.pem --recipient-cert bob.pem --root-cert root.pem --root-pin PIN --crl root.crl
+python app.py verify report.sdoc --root-cert root.pem --root-pin PIN --crl root.crl
+python app.py open report.sdoc restored.txt --recipient-key bob.key --recipient-cert bob.pem --root-cert root.pem --root-pin PIN --crl root.crl
 ```
 
+`verify` checks the signature and current signer trust without decrypting. It
+does not test the encrypted payload's AES-GCM tag. To revoke an identity, keep
+the current CRL and publish a new versioned file:
+
+```sh
+python app.py publish-crl --root-key root.key --root-cert root.pem --root-pin PIN --previous root.crl --revoke-cert alice.pem --out root-2.crl
+```
+
+Pass the new CRL to each `seal`, `verify` and `open` command. Distribute the
+latest CRL through a trusted channel; a valid older list can be replayed before
+it expires. CRL validity is at most seven days.
+
+`send` and `receive` transfer one `.sdoc` package over mutually authenticated
+TLS 1.3. The receiver binds to `127.0.0.1` by default and accepts one transfer.
+Share peer certificate fingerprints through an independent trusted channel.
+Use the sender's fingerprint for `--allow-client` and the server's fingerprint
+for `--expect-server`:
+
+```sh
+python app.py receive --cert bob.pem --key bob.key --root-cert root.pem --root-pin PIN --crl root.crl --allow-client ALICE_CERT_FINGERPRINT --output-dir received
+python app.py send report.sdoc --host 127.0.0.1 --cert alice.pem --key alice.key --root-cert root.pem --root-pin PIN --crl root.crl --expect-server BOB_CERT_FINGERPRINT
+```
+
+The receiver requires the package signer to match the authenticated TLS client
+and stores the package under a content-derived filename. A fresh challenge is
+used for each connection. This is a one-shot demo, not a public file service.
+
 Use `python app.py <command> --help` for individual options. The GUI follows
-the same four steps: Create CA → Issue identity → Protect → Open. In the GUI,
+the same file workflow: Create root → Issue identity → Protect → Open → Verify.
+The GUI uses a signed CRL for signing, opening and verify-only checks. In the GUI,
 "Show file fingerprint" does not automatically trust the root; enter the pin
 you confirmed independently. All saved outputs refuse to overwrite existing
 files, including decrypted documents. A package is limited to a 16 MiB
@@ -101,15 +140,18 @@ AES-256 key is wrapped to the recipient with RSA-OAEP/SHA-256. Opening checks
 the caller-supplied root fingerprint and the root's self-signature, certificate
 dates/usage, issuer signature and signing certificate, then checks the package
 signature and decrypts. This is **local cryptographic validation**, not a
-complete PKI trust service: certificates can be revoked without this version
-knowing, and the CA's real-world vetting is out of scope. For the issuance
-model see [docs/PKI.md](docs/PKI.md); for build limits see
+complete PKI trust service: the CA's real-world vetting and online CRL freshness
+are out of scope. For the issuance model see [docs/PKI.md](docs/PKI.md); for build limits see
 [docs/CI.md](docs/CI.md) and [SECURITY.md](SECURITY.md).
 
-There is no network API, so replay protection for authenticated *requests* is
-not applicable here; opening the same stored document twice is allowed.
-No forward secrecy, multi-recipient support, CA key rotation, OS trust-store
-integration, keychain, online revocation, or legal identity guarantee exists.
+The one-shot `send` and `receive` commands use mutual TLS 1.3 and a one-use
+server challenge. TLS record sequence numbers reject record replay; the
+challenge rejects stale application frames; a content hash rejects receiving
+the exact same package twice in one output directory. The receiver accepts one
+package and exits. It binds to loopback by default. Static RSA wrapping still
+means a compromised recipient key can decrypt previously captured `.sdoc`
+files. There is no online CRL freshness, multi-recipient support, CA key
+rotation, OS trust-store integration, keychain, or legal identity guarantee.
 File metadata may reveal who is communicating. An already-compromised device,
 weak password, compromised CA or dishonest trusted pin defeats protections.
 
@@ -140,9 +182,16 @@ Do not claim Windows/macOS execution merely because workflows exist.
 `securedoc/crypto/` implements certificates and package cryptography;
 `security/` validates an explicitly pinned direct-issuer chain; `services/`
 owns file workflows, shared by `cli.py` and `gui/desktop.py`. `tests/` contains
-positive and adversarial tests. `app.py` starts the GUI or CLI, `cli_entry.py`
+positive and adversarial tests, including CRL and local TLS transfer checks.
+`examples/use_case_demo.py` exercises three simulated workflows and rejection
+cases. `app.py` starts the GUI or CLI, `cli_entry.py`
 is the native console bundle entry point, and `scripts/build.py` prepares
 isolated native archives. No mutable data is saved next to an executable.
+
+Run `python -m examples.coursework_cli_demo` for a complete temporary CLI
+walkthrough. It creates synthetic identities and documents in a temporary
+directory, demonstrates rejected signature, trust, peer-pin, replay and
+revocation cases, and removes the temporary key material when it exits.
 
 ## Contributing and license
 

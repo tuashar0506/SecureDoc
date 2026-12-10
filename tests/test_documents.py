@@ -17,6 +17,7 @@ from securedoc.crypto.documents import (
     MAX_PACKAGE_BYTES,
     open_document,
     seal_document,
+    verify_document,
 )
 from securedoc.crypto.key_manager import generate_rsa_private_key
 from securedoc.security.trust import validate_certificate
@@ -66,6 +67,10 @@ def test_round_trip_and_encrypted_content(identities: tuple) -> None:
         package, bob_key, bob, root, certificate_fingerprint(root)
     ) == ("report.txt", b"Confidential report\x00")
     assert _sealed(identities) != package
+    result = verify_document(package, root, certificate_fingerprint(root))
+    assert result.filename == "report.txt"
+    assert result.signer_subject == "CN=Alice,O=Demo,C=NP"
+    assert result.signer_fingerprint
 
 
 def test_pinned_root_cannot_be_swapped(identities: tuple) -> None:
@@ -85,7 +90,7 @@ def test_pinned_root_cannot_be_swapped(identities: tuple) -> None:
 
 
 def test_revoked_serial_is_rejected(identities: tuple) -> None:
-    _, root, _, alice, _, _ = identities
+    _, root, _, alice, _, bob = identities
     with pytest.raises(CertificateError, match="revocation"):
         validate_certificate(
             alice,
@@ -93,6 +98,22 @@ def test_revoked_serial_is_rejected(identities: tuple) -> None:
             certificate_fingerprint(root),
             purpose="sign",
             revoked_serials=frozenset({alice.serial_number}),
+        )
+    with pytest.raises(DocumentError, match="certificate or trusted root"):
+        verify_document(
+            _sealed(identities),
+            root,
+            certificate_fingerprint(root),
+            revoked_serials=frozenset({alice.serial_number}),
+        )
+    with pytest.raises(DocumentError, match="Recipient certificate"):
+        open_document(
+            _sealed(identities),
+            identities[4],
+            bob,
+            root,
+            certificate_fingerprint(root),
+            revoked_serials=frozenset({bob.serial_number}),
         )
     with pytest.raises(CertificateError, match="revocation"):
         validate_certificate(
@@ -170,7 +191,9 @@ def test_gcm_rejects_modified_ciphertext_even_if_signer_resigns(
 ) -> None:
     _, root, alice_key, _, bob_key, bob = identities
     body = json.loads(_sealed(identities))
-    body["ciphertext"] = "AAAA"
+    import base64
+
+    body["ciphertext"] = base64.b64encode(bytes(16)).decode("ascii")
     unsigned = {key: value for key, value in body.items() if key != "signature"}
     canonical = json.dumps(
         unsigned, sort_keys=True, separators=(",", ":"), ensure_ascii=True
@@ -184,6 +207,14 @@ def test_gcm_rejects_modified_ciphertext_even_if_signer_resigns(
             hashes.SHA256(),
         )
     ).decode("ascii")
+    # The signer can produce a valid signature over malformed ciphertext.
+    # Signature verification succeeds, while authenticated decryption rejects it.
+    assert (
+        verify_document(
+            json.dumps(body).encode(), root, certificate_fingerprint(root)
+        ).filename
+        == "report.txt"
+    )
     with pytest.raises(DocumentError, match="authentication"):
         open_document(
             json.dumps(body).encode(),
