@@ -25,7 +25,7 @@ build = ["pyinstaller>=6.12,<7"]
 securedoc = "securedoc.cli:main"
 
 [project.gui-scripts]
-securedoc-gui = "securedoc.gui.desktop:launch"
+securedoc-gui = "securedoc.gui.simple:launch"
 
 [tool.setuptools.packages.find]
 include = ["securedoc*"]
