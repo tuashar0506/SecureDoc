@@ -7,7 +7,7 @@ from pathlib import Path
 from string import Template
 from typing import Callable
 
-from PySide6.QtCore import QThread, QTime, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QThread, QTime, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
