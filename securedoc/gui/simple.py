@@ -27,10 +27,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from securedoc.crypto.certificates import certificate_fingerprint
+from securedoc.crypto.documents import MAX_DOCUMENT_BYTES
 from securedoc.services.workflows import (
     initialize_ca,
     issue_identity,
     protect_file,
+    read_certificate,
     recover_file,
     verify_file,
 )
@@ -269,6 +272,33 @@ def app_icon(name: str, color: str, size: int = 20):
     return icon(name, color, size)
 
 
+class DropFileEdit(QLineEdit):
+    """A read-only path field that accepts local files dragged from a file manager."""
+
+    def __init__(self, extensions: tuple[str, ...] = ()):
+        super().__init__()
+        self.extensions = tuple(item.lower() for item in extensions)
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:
+        for url in event.mimeData().urls():
+            path = url.toLocalFile()
+            if not path or not Path(path).is_file():
+                continue
+            if self.extensions and Path(path).suffix.lower() not in self.extensions:
+                continue
+            self.setText(path)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+
 class EasyWindow(QWidget):
     """Dashboard, simple file actions, session history, and detailed tools."""
 
@@ -276,6 +306,7 @@ class EasyWindow(QWidget):
         ("Dashboard", "Your document workspace", "shield-check"),
         ("Protect a file", "Encrypt it and check its signature", "file-lock"),
         ("Open and verify", "Check a package or recover its document", "lock-keyhole"),
+        ("Certificates", "View the local public certificates", "key-round"),
         ("Session activity", "See what you did in this session", "key-round"),
     )
 
@@ -290,6 +321,7 @@ class EasyWindow(QWidget):
         self.nav_buttons: list[QPushButton] = []
         self.selected_document = ""
         self.selected_package = ""
+        self.certificate_fingerprints: dict[str, str] = {}
 
         self._build()
         self.apply_theme("Dark")
@@ -390,6 +422,7 @@ class EasyWindow(QWidget):
             self._dashboard_page,
             self._protect_page,
             self._open_page,
+            self._certificate_page,
             self._activity_page,
         ):
             scroll = QScrollArea()
@@ -587,15 +620,22 @@ class EasyWindow(QWidget):
             "encrypted .sdoc package.",
         )
         row = QHBoxLayout()
-        self.document_path = QLineEdit()
+        self.document_path = DropFileEdit()
         self.document_path.setReadOnly(True)
-        self.document_path.setPlaceholderText("Choose a file from this device")
+        self.document_path.setPlaceholderText("Browse or drop a file here")
         self.document_path.setAccessibleName("Document to protect")
+        self.document_path.textChanged.connect(self._document_changed)
         row.addWidget(self.document_path, 1)
         browse = QPushButton("Browse")
         browse.clicked.connect(self.pick_document)
         row.addWidget(browse)
         card_layout.addLayout(row)
+        self.document_info = QLabel(
+            "Drop a file here or browse. Maximum supported size: 16 MiB."
+        )
+        self.document_info.setObjectName("muted")
+        self.document_info.setWordWrap(True)
+        card_layout.addWidget(self.document_info)
 
         identity = QFrame()
         identity.setObjectName("miniCard")
@@ -644,15 +684,31 @@ class EasyWindow(QWidget):
             "Choose an .sdoc file created for Bob by this demo root.",
         )
         row = QHBoxLayout()
-        self.package_path = QLineEdit()
+        self.package_path = DropFileEdit(extensions=(".sdoc",))
         self.package_path.setReadOnly(True)
-        self.package_path.setPlaceholderText("Choose a .sdoc package")
+        self.package_path.setPlaceholderText("Browse or drop a .sdoc package here")
         self.package_path.setAccessibleName("SecureDoc package")
+        self.package_path.textChanged.connect(self._package_changed)
         row.addWidget(self.package_path, 1)
         browse = QPushButton("Browse")
         browse.clicked.connect(self.pick_package)
         row.addWidget(browse)
         card_layout.addLayout(row)
+
+        expected_label = QLabel("Expected signer SHA-256 fingerprint (optional)")
+        expected_label.setObjectName("smallTitle")
+        card_layout.addWidget(expected_label)
+        self.expected_signer = QLineEdit()
+        self.expected_signer.setPlaceholderText(
+            "Paste a trusted signer fingerprint to require an exact match"
+        )
+        self.expected_signer.setAccessibleName("Expected signer fingerprint")
+        card_layout.addWidget(self.expected_signer)
+        expected_hint = QLabel(
+            "This extra check applies to signature-only verification."
+        )
+        expected_hint.setObjectName("muted")
+        card_layout.addWidget(expected_hint)
 
         actions = QHBoxLayout()
         self.open_action = QPushButton("Verify and open")
@@ -685,6 +741,50 @@ class EasyWindow(QWidget):
         layout.addStretch()
         return page
 
+    def _certificate_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 12, 18)
+        layout.setSpacing(16)
+
+        intro, _ = self._new_card(
+            "Practice certificates",
+            "These public certificates label the demo root, Alice, and Bob. "
+            "They do not prove a real person's identity. Private keys are never shown here.",
+        )
+        layout.addWidget(intro)
+
+        cards = QHBoxLayout()
+        cards.setSpacing(12)
+        self.certificate_details: dict[str, QLabel] = {}
+        self.certificate_copy_buttons: dict[str, QPushButton] = {}
+        for role, title in (
+            ("root", "Local root authority"),
+            ("alice", "Alice · signer"),
+            ("bob", "Bob · recipient"),
+        ):
+            card, card_layout = self._new_card(title)
+            details = QLabel("Run the complete sample to create this certificate.")
+            details.setObjectName("muted")
+            details.setWordWrap(True)
+            details.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            card_layout.addWidget(details)
+            copy_button = QPushButton("Copy public fingerprint")
+            copy_button.setObjectName("secondary")
+            copy_button.setEnabled(False)
+            copy_button.clicked.connect(
+                lambda _=False, item=role: self.copy_certificate_fingerprint(item)
+            )
+            card_layout.addWidget(copy_button)
+            self.certificate_details[role] = details
+            self.certificate_copy_buttons[role] = copy_button
+            cards.addWidget(card, 1)
+        layout.addLayout(cards)
+        layout.addStretch()
+        return page
+
     def _activity_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -706,6 +806,36 @@ class EasyWindow(QWidget):
         layout.addWidget(card)
         layout.addStretch()
         return page
+
+    def _document_changed(self, path: str) -> None:
+        self.selected_document = path
+        if not path:
+            self.document_info.setText(
+                "Drop a file here or browse. Maximum supported size: 16 MiB."
+            )
+            return
+        source = Path(path)
+        try:
+            size = source.stat().st_size
+        except OSError:
+            self.document_info.setText("The selected file cannot be read.")
+            return
+        readable = self._format_size(size)
+        if size > MAX_DOCUMENT_BYTES:
+            self.document_info.setText(
+                f"{source.name} · {readable} · larger than the 16 MiB limit"
+            )
+            return
+        self.document_info.setText(f"{source.name} · {readable} · ready to protect")
+
+    def _package_changed(self, path: str) -> None:
+        self.selected_package = path
+
+    @staticmethod
+    def _format_size(size: int) -> str:
+        if size < 1024 * 1024:
+            return f"{size / 1024:.1f} KiB"
+        return f"{size / (1024 * 1024):.2f} MiB"
 
     @staticmethod
     def _identity_label(title: str, subtitle: str) -> QWidget:
@@ -748,13 +878,13 @@ class EasyWindow(QWidget):
             self.verify_action,
             self.open_folder_button,
             self.copy_pin_button,
+            *self.certificate_copy_buttons.values(),
         ):
             widget.setEnabled(enabled)
 
     def _update_workspace(self) -> None:
         ready = self.demo is not None
         self.demo_badge.setText("DEMO READY" if ready else "DEMO NOT SET UP")
-        self._set_actions_enabled(ready and self.task is None)
         if ready:
             self.workspace_path.setText(str(self.demo.folder))
             self.workspace_summary.setText(
@@ -768,6 +898,44 @@ class EasyWindow(QWidget):
             self.workspace_summary.setText(
                 "Run the sample to see its package, recovered copy, and fingerprint."
             )
+        self._update_certificates()
+        self._set_actions_enabled(ready and self.task is None)
+
+    def _update_certificates(self) -> None:
+        self.certificate_fingerprints.clear()
+        if self.demo is None:
+            for details in self.certificate_details.values():
+                details.setText("Run the complete sample to create this certificate.")
+            return
+
+        certificates = {
+            "root": self.demo.root_cert,
+            "alice": self.demo.alice_cert,
+            "bob": self.demo.bob_cert,
+        }
+        for role, path in certificates.items():
+            try:
+                certificate = read_certificate(path)
+                fingerprint = certificate_fingerprint(certificate)
+                self.certificate_fingerprints[role] = fingerprint
+                expiry = certificate.not_valid_after_utc.strftime("%Y-%m-%d %H:%M UTC")
+                self.certificate_details[role].setText(
+                    f"Subject: {certificate.subject.rfc4514_string()}\n"
+                    f"Valid until: {expiry}\n"
+                    f"SHA-256 fingerprint:\n{fingerprint}\n"
+                    "Public certificate only. Private key hidden."
+                )
+            except Exception:
+                self.certificate_details[role].setText(
+                    "Could not read this public certificate."
+                )
+
+    def copy_certificate_fingerprint(self, role: str) -> None:
+        fingerprint = self.certificate_fingerprints.get(role)
+        if not fingerprint:
+            return
+        QApplication.clipboard().setText(fingerprint)
+        self._set_status(f"{role.title()} fingerprint copied. It is public.")
 
     def _set_status(self, message: str, *, error: bool = False) -> None:
         self.status_line.setText(message)
@@ -951,7 +1119,6 @@ class EasyWindow(QWidget):
             "All files (*)",
         )
         if selected:
-            self.selected_document = selected
             self.document_path.setText(selected)
             self._set_status("Document selected. Choose Protect and verify when ready.")
 
@@ -968,6 +1135,17 @@ class EasyWindow(QWidget):
 
         demo = self.demo
         source = Path(self.selected_document)
+        try:
+            if source.stat().st_size > MAX_DOCUMENT_BYTES:
+                QMessageBox.warning(
+                    self,
+                    "File is too large",
+                    "SecureDoc supports documents up to 16 MiB.",
+                )
+                return
+        except OSError as exc:
+            QMessageBox.warning(self, "Cannot read file", str(exc))
+            return
         output = self._new_path(demo.folder, source.stem, ".sdoc")
 
         def operation(report: Callable[[str], None]) -> JobResult:
@@ -1007,7 +1185,6 @@ class EasyWindow(QWidget):
             "SecureDoc package (*.sdoc)",
         )
         if selected:
-            self.selected_package = selected
             self.package_path.setText(selected)
             self._set_status("Package selected. Choose an action.")
 
@@ -1056,6 +1233,7 @@ class EasyWindow(QWidget):
 
         demo = self.demo
         package = Path(self.selected_package)
+        expected_signer = self.expected_signer.text().strip() or None
 
         def operation(report: Callable[[str], None]) -> JobResult:
             report("Checking signature and certificate trust…")
@@ -1064,11 +1242,22 @@ class EasyWindow(QWidget):
                 demo.root_cert,
                 demo.pin,
                 crl_path=demo.crl,
+                expected_signer=expected_signer,
+            )
+            pin_status = (
+                "Expected signer fingerprint matched."
+                if expected_signer
+                else "No exact signer fingerprint was required."
             )
             return JobResult(
                 "Signature checked",
-                "Signature and certificate checks passed. The file was not decrypted.\n"
-                f"Signer: {result.signer_subject}\nPackage: {package}",
+                "Signature, certificate trust, and current revocation list passed. "
+                "The encrypted file was not decrypted.\n"
+                f"Filename: {result.filename}\n"
+                f"Signer: {result.signer_subject}\n"
+                f"Signer SHA-256: {result.signer_fingerprint}\n"
+                f"Recipient SHA-256: {result.recipient_fingerprint}\n"
+                f"{pin_status}",
             )
 
         self._start("Preparing to check the signature…", operation)
