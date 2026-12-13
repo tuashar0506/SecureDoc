@@ -664,7 +664,7 @@ class EasyWindow(QWidget):
         card_layout.addWidget(self.protect_action)
         layout.addWidget(card)
 
-        info, info_layout = self._new_card(
+        info, _ = self._new_card(
             "What you get",
             "A signed and encrypted package saved in your SecureDoc practice folder. "
             "The original document is left in its current location.",
