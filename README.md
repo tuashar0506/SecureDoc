@@ -36,7 +36,7 @@ run `python -m examples.coursework_cli_demo` from the repository root.
 
 ## Quick start for beginners
 
-The desktop app now opens Easy mode by default. Use the [beginner quick-start guide](docs/QUICK_START.md) for copy-and-paste setup steps. Click **Set up and run example** to create a local practice CA and identities, protect a sample, check its signature, and open it. For detailed controls, click **Advanced tools**.
+The desktop app now opens a polished dashboard by default, with dedicated Protect and Open/Verify pages, session activity, Dark/Light themes, and quick access to the practice folder and public fingerprint. Use the [beginner quick-start guide](docs/QUICK_START.md) for setup steps. Click **Run the complete sample** to create practice identities, protect a sample, check its signature, and open it. For detailed controls, click **Open advanced tools**.
 
 ## Installation
 
