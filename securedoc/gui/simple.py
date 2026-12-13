@@ -519,6 +519,15 @@ class EasyWindow(QWidget):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         workspace_layout.addWidget(self.workspace_path)
+        self.workspace_summary = QLabel(
+            "Run the sample to see its package, recovered copy, and fingerprint."
+        )
+        self.workspace_summary.setObjectName("muted")
+        self.workspace_summary.setWordWrap(True)
+        self.workspace_summary.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        workspace_layout.addWidget(self.workspace_summary)
 
         workspace_actions = QHBoxLayout()
         self.open_folder_button = QPushButton("Open folder")
@@ -748,8 +757,17 @@ class EasyWindow(QWidget):
         self._set_actions_enabled(ready and self.task is None)
         if ready:
             self.workspace_path.setText(str(self.demo.folder))
+            self.workspace_summary.setText(
+                f"Encrypted package: {self.demo.package.name}\n"
+                f"Opened copy: {self.demo.recovered.name}\n"
+                f"Demo root fingerprint: {self.demo.pin}\n"
+                "This local demo trusts the root it just created."
+            )
         else:
             self.workspace_path.setText("Run the sample to create your workspace.")
+            self.workspace_summary.setText(
+                "Run the sample to see its package, recovered copy, and fingerprint."
+            )
 
     def _set_status(self, message: str, *, error: bool = False) -> None:
         self.status_line.setText(message)
@@ -797,7 +815,7 @@ class EasyWindow(QWidget):
                 self.package_path.setText(self.selected_package)
                 if self.demo is not None:
                     self.demo.package = Path(value.selected_package)
-            self._set_status(value.message)
+            self._set_status(value.title)
             if hasattr(self, "protect_result") and value.title == "Document protected":
                 self.protect_result.setText(value.message)
             if hasattr(self, "open_result") and value.title in (
@@ -829,8 +847,6 @@ class EasyWindow(QWidget):
             )
             return
 
-        self.demo = None
-        self._update_workspace()
         self._start(
             "Starting the local example…",
             lambda report: self._make_demo(password, report),
