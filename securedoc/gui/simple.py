@@ -1,22 +1,28 @@
-"""A short, guided desktop workflow for the coursework demo."""
+"""Polished, guided desktop workspace for the SecureDoc coursework demo."""
 
 import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from string import Template
 from typing import Callable
 
-from PySide6.QtCore import QThread, Qt, QTimer, Signal
+from PySide6.QtCore import QThread, QTimer, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
-    QMessageBox,
+    QListWidget,
+    QProgressBar,
     QPushButton,
+    QScrollArea,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -30,6 +36,189 @@ from securedoc.services.workflows import (
 )
 
 
+COLORS = {
+    "Dark": {
+        "bg": "#0B1020",
+        "sidebar": "#080D18",
+        "surface": "#111A2B",
+        "card": "#162238",
+        "hero": "#14284A",
+        "border": "#26364F",
+        "text": "#E8EEF8",
+        "muted": "#98A7BD",
+        "accent": "#4F8CFF",
+        "hover": "#3978EA",
+        "accent_soft": "#1B3153",
+        "green": "#47C993",
+        "green_soft": "#16352E",
+        "danger": "#FF7180",
+    },
+    "Light": {
+        "bg": "#F3F6FC",
+        "sidebar": "#FFFFFF",
+        "surface": "#FFFFFF",
+        "card": "#F7F9FD",
+        "hero": "#E8F0FF",
+        "border": "#DCE4F0",
+        "text": "#17243A",
+        "muted": "#64748B",
+        "accent": "#2767D8",
+        "hover": "#1F56B6",
+        "accent_soft": "#DFEAFE",
+        "green": "#16835C",
+        "green_soft": "#E1F4EC",
+        "danger": "#C93446",
+    },
+}
+
+STYLESHEET = """
+QWidget {
+    background-color: $bg;
+    color: $text;
+    font-family: "Inter", "Noto Sans", sans-serif;
+    font-size: 14px;
+}
+QFrame#sidebar {
+    background-color: $sidebar;
+    border-right: 1px solid $border;
+}
+QLabel#brand {
+    font-size: 20px;
+    font-weight: 700;
+}
+QLabel#eyebrow {
+    color: $muted;
+    font-size: 10px;
+    font-weight: 700;
+}
+QLabel#pageTitle {
+    font-size: 24px;
+    font-weight: 700;
+}
+QLabel#pageSubtitle, QLabel#muted, QLabel#hint {
+    color: $muted;
+}
+QLabel#heroTitle {
+    font-size: 25px;
+    font-weight: 700;
+}
+QLabel#cardTitle {
+    font-size: 16px;
+    font-weight: 700;
+}
+QLabel#smallTitle {
+    font-size: 13px;
+    font-weight: 700;
+}
+QLabel#brandMark {
+    background-color: $accent;
+    color: white;
+    border-radius: 12px;
+    font-size: 16px;
+    font-weight: 800;
+}
+QLabel#statusPill {
+    background-color: $green_soft;
+    color: $green;
+    border-radius: 10px;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+QFrame#hero {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 $hero, stop:1 $accent_soft);
+    border: 1px solid $border;
+    border-radius: 18px;
+}
+QFrame#card, QFrame#miniCard {
+    background-color: $surface;
+    border: 1px solid $border;
+    border-radius: 14px;
+}
+QFrame#miniCard {
+    background-color: $card;
+}
+QFrame#sidebarFooter, QFrame#workspacePanel, QFrame#bottomBar {
+    background-color: $surface;
+    border: 1px solid $border;
+    border-radius: 12px;
+}
+QPushButton {
+    background-color: $card;
+    border: 1px solid $border;
+    border-radius: 9px;
+    padding: 10px 14px;
+    text-align: left;
+}
+QPushButton:hover {
+    border-color: $accent;
+    background-color: $accent_soft;
+}
+QPushButton:disabled {
+    color: $muted;
+    background-color: $surface;
+    border-color: $border;
+}
+QPushButton#primary {
+    background-color: $accent;
+    border: none;
+    color: white;
+    font-weight: 700;
+    text-align: center;
+}
+QPushButton#primary:hover {
+    background-color: $hover;
+}
+QPushButton#secondary {
+    background-color: transparent;
+}
+QPushButton#navButton {
+    background-color: transparent;
+    border: none;
+    color: $muted;
+    padding: 11px 12px;
+    text-align: left;
+    font-weight: 600;
+}
+QPushButton#navButton:hover {
+    background-color: $card;
+    color: $text;
+}
+QPushButton#navButton:checked {
+    background-color: $accent_soft;
+    color: $accent;
+}
+QLineEdit, QComboBox, QListWidget {
+    background-color: $bg;
+    border: 1px solid $border;
+    border-radius: 9px;
+    padding: 9px 11px;
+    selection-background-color: $accent;
+}
+QLineEdit:focus, QComboBox:focus, QListWidget:focus {
+    border-color: $accent;
+}
+QProgressBar {
+    background-color: $card;
+    border: none;
+    border-radius: 3px;
+    height: 6px;
+}
+QProgressBar::chunk {
+    background-color: $accent;
+    border-radius: 3px;
+}
+QScrollArea {
+    border: none;
+    background: transparent;
+}
+QScrollArea QWidget {
+    background: transparent;
+}
+"""
+
+
 @dataclass
 class DemoFiles:
     folder: Path
@@ -40,183 +229,593 @@ class DemoFiles:
     alice_cert: Path
     bob_key: Path
     bob_cert: Path
-    sample: Path
     pin: str
+    sample: Path
     package: Path
     recovered: Path
 
 
+@dataclass
+class JobResult:
+    title: str
+    message: str
+    demo: DemoFiles | None = None
+
+
 class Task(QThread):
+    progress = Signal(str)
     finished_result = Signal(bool, object)
 
-    def __init__(self, operation: Callable[[], object], parent=None):
+    def __init__(
+        self,
+        operation: Callable[[Callable[[str], None]], object],
+        parent=None,
+    ):
         super().__init__(parent)
         self.operation = operation
 
     def run(self) -> None:
         try:
-            self.finished_result.emit(True, self.operation())
+            self.finished_result.emit(True, self.operation(self.progress.emit))
         except Exception as exc:
             self.finished_result.emit(False, str(exc))
 
 
+def app_icon(name: str, color: str, size: int = 20):
+    """Use one of the fixed SVGs bundled with the application."""
+    from securedoc.gui.desktop import icon
+
+    return icon(name, color, size)
+
+
 class EasyWindow(QWidget):
-    """One-button sample, then three plain-language file actions."""
+    """Dashboard, simple file actions, session history, and detailed tools."""
+
+    PAGES = (
+        ("Dashboard", "Your document workspace", "shield-check"),
+        ("Protect a file", "Encrypt it and check its signature", "file-lock"),
+        ("Open and verify", "Check a package or recover its document", "lock-keyhole"),
+        ("Session activity", "See what you did in this session", "key-round"),
+    )
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("SecureDoc Nepal · Easy mode")
-        self.resize(700, 650)
-        self.setMinimumSize(560, 520)
+        self.setWindowTitle("SecureDoc Nepal")
+        self.resize(1180, 820)
+        self.setMinimumSize(850, 650)
         self.demo: DemoFiles | None = None
         self.task: Task | None = None
         self.advanced_window = None
+        self.nav_buttons: list[QPushButton] = []
+        self.selected_document = ""
+        self.selected_package = ""
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 24, 28, 24)
+        self._build()
+        self.apply_theme("Dark")
+        self._show_page(0)
+        self._set_actions_enabled(False)
+        self._update_workspace()
+
+    def _build(self) -> None:
+        shell = QHBoxLayout(self)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(232)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(18, 22, 18, 18)
+        side.setSpacing(9)
+
+        brand_row = QHBoxLayout()
+        mark = QLabel("SD")
+        mark.setObjectName("brandMark")
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setFixedSize(42, 42)
+        brand_row.addWidget(mark)
+        brand_text = QVBoxLayout()
+        brand = QLabel("SecureDoc")
+        brand.setObjectName("brand")
+        brand_text.addWidget(brand)
+        country = QLabel("NEPAL · COURSEWORK")
+        country.setObjectName("eyebrow")
+        brand_text.addWidget(country)
+        brand_row.addLayout(brand_text)
+        brand_row.addStretch()
+        side.addLayout(brand_row)
+        side.addSpacing(22)
+
+        for index, (label, _, image) in enumerate(self.PAGES):
+            button = QPushButton(label)
+            button.setObjectName("navButton")
+            button.setCheckable(True)
+            button.setMinimumHeight(44)
+            button.setIcon(app_icon(image, COLORS["Dark"]["muted"], 19))
+            button.clicked.connect(lambda _=False, page=index: self._show_page(page))
+            side.addWidget(button)
+            self.nav_buttons.append(button)
+
+        side.addStretch()
+        side_note = QFrame()
+        side_note.setObjectName("sidebarFooter")
+        note_layout = QVBoxLayout(side_note)
+        note_layout.setContentsMargins(14, 13, 14, 13)
+        note_title = QLabel("LOCAL DEMO")
+        note_title.setObjectName("eyebrow")
+        note_layout.addWidget(note_title)
+        note_text = QLabel("Your files stay on this device.")
+        note_text.setObjectName("muted")
+        note_text.setWordWrap(True)
+        note_layout.addWidget(note_text)
+        side.addWidget(side_note)
+
+        advanced = QPushButton("Open advanced tools")
+        advanced.setObjectName("secondary")
+        advanced.clicked.connect(self.open_advanced)
+        side.addWidget(advanced)
+        self.advanced_button = advanced
+        shell.addWidget(sidebar)
+
+        main = QWidget()
+        main_layout = QVBoxLayout(main)
+        main_layout.setContentsMargins(28, 23, 28, 18)
+        main_layout.setSpacing(16)
+
+        header = QHBoxLayout()
+        header_text = QVBoxLayout()
+        self.page_title = QLabel()
+        self.page_title.setObjectName("pageTitle")
+        header_text.addWidget(self.page_title)
+        self.page_subtitle = QLabel()
+        self.page_subtitle.setObjectName("pageSubtitle")
+        header_text.addWidget(self.page_subtitle)
+        header.addLayout(header_text, 1)
+
+        self.demo_badge = QLabel("DEMO NOT SET UP")
+        self.demo_badge.setObjectName("statusPill")
+        header.addWidget(self.demo_badge, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        self.theme = QComboBox()
+        self.theme.addItems(["Dark", "Light"])
+        self.theme.setAccessibleName("Color theme")
+        self.theme.setFixedWidth(95)
+        self.theme.currentTextChanged.connect(self.apply_theme)
+        header.addWidget(self.theme)
+        main_layout.addLayout(header)
+
+        self.pages = QStackedWidget()
+        for builder in (
+            self._dashboard_page,
+            self._protect_page,
+            self._open_page,
+            self._activity_page,
+        ):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            page = builder()
+            scroll.setWidget(page)
+            self.pages.addWidget(scroll)
+        main_layout.addWidget(self.pages, 1)
+
+        bottom = QFrame()
+        bottom.setObjectName("bottomBar")
+        bottom_layout = QHBoxLayout(bottom)
+        bottom_layout.setContentsMargins(14, 7, 14, 7)
+        self.status_line = QLabel("Ready when you are.")
+        self.status_line.setObjectName("muted")
+        bottom_layout.addWidget(self.status_line, 1)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("progress")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFixedWidth(150)
+        self.progress_bar.hide()
+        bottom_layout.addWidget(self.progress_bar)
+        main_layout.addWidget(bottom)
+        shell.addWidget(main, 1)
+
+    def _new_card(self, title: str, hint: str = "") -> tuple[QFrame, QVBoxLayout]:
+        frame = QFrame()
+        frame.setObjectName("card")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(11)
+        heading = QLabel(title)
+        heading.setObjectName("cardTitle")
+        layout.addWidget(heading)
+        if hint:
+            description = QLabel(hint)
+            description.setObjectName("muted")
+            description.setWordWrap(True)
+            layout.addWidget(description)
+        return frame, layout
+
+    def _dashboard_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 12, 18)
         layout.setSpacing(16)
 
-        title = QLabel("SecureDoc Nepal")
-        title.setStyleSheet("font-size: 25px; font-weight: 700;")
-        layout.addWidget(title)
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hero_layout = QHBoxLayout(hero)
+        hero_layout.setContentsMargins(24, 23, 24, 23)
+        hero_layout.setSpacing(20)
 
-        intro = QLabel(
-            "Start with one complete example. SecureDoc will create practice "
-            "keys, protect a sample file, check its signature, and open it."
+        hero_copy = QVBoxLayout()
+        eyebrow = QLabel("PRIVATE DOCUMENTS · PROVABLE INTEGRITY")
+        eyebrow.setObjectName("eyebrow")
+        hero_copy.addWidget(eyebrow)
+        hero_title = QLabel("Protect. Sign. Verify.")
+        hero_title.setObjectName("heroTitle")
+        hero_copy.addWidget(hero_title)
+        hero_desc = QLabel(
+            "Encrypt a file for one recipient, then check that its signature "
+            "is valid and the file has not changed."
         )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
+        hero_desc.setObjectName("muted")
+        hero_desc.setWordWrap(True)
+        hero_copy.addWidget(hero_desc)
 
-        setup_box = QGroupBox("1. Run the complete example")
-        setup_layout = QVBoxLayout(setup_box)
-        setup_hint = QLabel(
-            "Choose a demo password with at least 12 characters. For this "
-            "practice run, the same password protects the CA, Alice, and Bob keys."
-        )
-        setup_hint.setWordWrap(True)
-        setup_layout.addWidget(setup_hint)
-
-        self.password = QLineEdit()
-        self.password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.password.setPlaceholderText("Demo password · 12+ characters")
-        self.password.setAccessibleName("Demo password")
-        setup_layout.addWidget(self.password)
-
-        self.run_button = QPushButton("Set up and run example")
-        self.run_button.setMinimumHeight(42)
+        self.run_button = QPushButton("Run the complete sample")
+        self.run_button.setObjectName("primary")
+        self.run_button.setMinimumHeight(46)
         self.run_button.clicked.connect(self.run_demo)
-        setup_layout.addWidget(self.run_button)
-        layout.addWidget(setup_box)
+        hero_copy.addWidget(self.run_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        hero_layout.addLayout(hero_copy, 1)
 
-        files_box = QGroupBox("2. Try your own file")
-        files_layout = QVBoxLayout(files_box)
-        files_hint = QLabel(
-            "The example uses Alice as the signer and Bob as the recipient. "
-            "Only Bob's key can open a package addressed to Bob."
+        hero_icon = QLabel()
+        hero_icon.setFixedSize(78, 78)
+        hero_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero_layout.addWidget(hero_icon, alignment=Qt.AlignmentFlag.AlignVCenter)
+        self.hero_icon = hero_icon
+        layout.addWidget(hero)
+
+        feature_row = QHBoxLayout()
+        feature_row.setSpacing(12)
+        for title, detail, symbol in (
+            ("Private", "Only the chosen recipient can open it.", "AES-256"),
+            ("Tamper checked", "A signature helps detect changes.", "RSA-PSS"),
+            ("Local first", "The demo keeps files on this device.", "OFFLINE"),
+        ):
+            card = QFrame()
+            card.setObjectName("miniCard")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(15, 14, 15, 15)
+            tag = QLabel(symbol)
+            tag.setObjectName("eyebrow")
+            card_layout.addWidget(tag)
+            name = QLabel(title)
+            name.setObjectName("smallTitle")
+            card_layout.addWidget(name)
+            text = QLabel(detail)
+            text.setObjectName("muted")
+            text.setWordWrap(True)
+            card_layout.addWidget(text)
+            feature_row.addWidget(card, 1)
+        layout.addLayout(feature_row)
+
+        workspace, workspace_layout = self._new_card(
+            "Practice workspace",
+            "The app creates a fresh folder for each sample run. It will not replace old files.",
         )
-        files_hint.setWordWrap(True)
-        files_layout.addWidget(files_hint)
-
-        self.protect_button = QPushButton("Choose a document · protect and check it")
-        self.protect_button.clicked.connect(self.protect_own_file)
-        files_layout.addWidget(self.protect_button)
-
-        self.open_button = QPushButton("Open a protected .sdoc file")
-        self.open_button.clicked.connect(self.open_own_file)
-        files_layout.addWidget(self.open_button)
-
-        self.verify_button = QPushButton("Check a signature only")
-        self.verify_button.clicked.connect(self.verify_own_file)
-        files_layout.addWidget(self.verify_button)
-        layout.addWidget(files_box)
-
-        self.status = QLabel(
-            "Ready. The demo creates a new folder in your home directory "
-            "and never replaces existing files."
-        )
-        self.status.setWordWrap(True)
-        self.status.setTextInteractionFlags(
+        self.workspace_path = QLabel("Run the sample to create your workspace.")
+        self.workspace_path.setObjectName("muted")
+        self.workspace_path.setWordWrap(True)
+        self.workspace_path.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        self.status.setMinimumHeight(112)
-        self.status.setStyleSheet("padding: 10px; border: 1px solid palette(mid);")
-        layout.addWidget(self.status, 1)
+        workspace_layout.addWidget(self.workspace_path)
 
-        footer = QHBoxLayout()
-        note = QLabel("Educational demo only · not audited for real secrets")
-        note.setWordWrap(True)
-        footer.addWidget(note, 1)
-        self.advanced_button = QPushButton("Advanced tools")
-        self.advanced_button.clicked.connect(self.open_advanced)
-        footer.addWidget(self.advanced_button)
-        layout.addLayout(footer)
+        workspace_actions = QHBoxLayout()
+        self.open_folder_button = QPushButton("Open folder")
+        self.open_folder_button.setObjectName("secondary")
+        self.open_folder_button.clicked.connect(self.open_workspace)
+        workspace_actions.addWidget(self.open_folder_button)
 
-        self._set_demo_actions(False)
+        self.copy_pin_button = QPushButton("Copy demo fingerprint")
+        self.copy_pin_button.setObjectName("secondary")
+        self.copy_pin_button.clicked.connect(self.copy_fingerprint)
+        workspace_actions.addWidget(self.copy_pin_button)
+        workspace_actions.addStretch()
+        workspace_layout.addLayout(workspace_actions)
+        layout.addWidget(workspace)
 
-    def _set_demo_actions(self, enabled: bool) -> None:
-        for button in (self.protect_button, self.open_button, self.verify_button):
-            button.setEnabled(enabled)
+        flow, flow_layout = self._new_card(
+            "How the example works",
+            "Alice signs and protects the file. Bob checks it and opens it with his key.",
+        )
+        steps = QHBoxLayout()
+        steps.setSpacing(10)
+        for number, title, desc in (
+            ("01", "Create identities", "Make local practice certificates."),
+            ("02", "Protect the file", "Sign it and encrypt it for Bob."),
+            ("03", "Open and check", "Verify the signature, then decrypt."),
+        ):
+            item = QFrame()
+            item.setObjectName("miniCard")
+            item_layout = QVBoxLayout(item)
+            item_layout.setContentsMargins(13, 12, 13, 13)
+            label = QLabel(number)
+            label.setObjectName("eyebrow")
+            item_layout.addWidget(label)
+            heading = QLabel(title)
+            heading.setObjectName("smallTitle")
+            item_layout.addWidget(heading)
+            description = QLabel(desc)
+            description.setObjectName("muted")
+            description.setWordWrap(True)
+            item_layout.addWidget(description)
+            steps.addWidget(item, 1)
+        flow_layout.addLayout(steps)
+        layout.addWidget(flow)
+        layout.addStretch()
+        return page
 
-    def _set_busy(self, busy: bool) -> None:
-        self.run_button.setEnabled(not busy)
-        self.advanced_button.setEnabled(not busy)
-        self._set_demo_actions(not busy and self.demo is not None)
+    def _protect_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 12, 18)
+        layout.setSpacing(16)
 
-    def _start(self, message: str, operation: Callable[[], object]) -> None:
+        card, card_layout = self._new_card(
+            "Choose a document",
+            "SecureDoc reads your original file and creates a separate encrypted .sdoc package.",
+        )
+        row = QHBoxLayout()
+        self.document_path = QLineEdit()
+        self.document_path.setReadOnly(True)
+        self.document_path.setPlaceholderText("Choose a file from this device")
+        self.document_path.setAccessibleName("Document to protect")
+        row.addWidget(self.document_path, 1)
+        browse = QPushButton("Browse")
+        browse.clicked.connect(self.pick_document)
+        row.addWidget(browse)
+        card_layout.addLayout(row)
+
+        identity = QFrame()
+        identity.setObjectName("miniCard")
+        identity_layout = QHBoxLayout(identity)
+        identity_layout.setContentsMargins(14, 10, 14, 10)
+        identity_layout.addWidget(self._identity_label("ALICE SIGNS", "Your file gets a signature."))
+        identity_layout.addStretch()
+        identity_layout.addWidget(self._identity_label("BOB RECEIVES", "Only Bob's key opens it."))
+        card_layout.addWidget(identity)
+
+        self.protect_result = QLabel(
+            "After protection, the app checks the package signature automatically."
+        )
+        self.protect_result.setObjectName("muted")
+        self.protect_result.setWordWrap(True)
+        card_layout.addWidget(self.protect_result)
+
+        self.protect_action = QPushButton("Protect and verify")
+        self.protect_action.setObjectName("primary")
+        self.protect_action.setMinimumHeight(44)
+        self.protect_action.clicked.connect(self.protect_own_file)
+        card_layout.addWidget(self.protect_action)
+        layout.addWidget(card)
+
+        info, info_layout = self._new_card(
+            "What you get",
+            "A signed and encrypted package saved in your SecureDoc practice folder. "
+            "The original document is left in its current location.",
+        )
+        layout.addWidget(info)
+        layout.addStretch()
+        return page
+
+    def _open_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 12, 18)
+        layout.setSpacing(16)
+
+        card, card_layout = self._new_card(
+            "Select a SecureDoc package",
+            "Choose an .sdoc file created for Bob by this demo root.",
+        )
+        row = QHBoxLayout()
+        self.package_path = QLineEdit()
+        self.package_path.setReadOnly(True)
+        self.package_path.setPlaceholderText("Choose a .sdoc package")
+        self.package_path.setAccessibleName("SecureDoc package")
+        row.addWidget(self.package_path, 1)
+        browse = QPushButton("Browse")
+        browse.clicked.connect(self.pick_package)
+        row.addWidget(browse)
+        card_layout.addLayout(row)
+
+        actions = QHBoxLayout()
+        self.open_action = QPushButton("Verify and open")
+        self.open_action.setObjectName("primary")
+        self.open_action.setMinimumHeight(44)
+        self.open_action.clicked.connect(self.open_own_file)
+        actions.addWidget(self.open_action)
+        self.verify_action = QPushButton("Check signature only")
+        self.verify_action.setObjectName("secondary")
+        self.verify_action.setMinimumHeight(44)
+        self.verify_action.clicked.connect(self.verify_own_file)
+        actions.addWidget(self.verify_action)
+        card_layout.addLayout(actions)
+
+        self.open_result = QLabel(
+            "Opening checks the signature and decrypts the file. "
+            "Signature-only checking does not decrypt it."
+        )
+        self.open_result.setObjectName("muted")
+        self.open_result.setWordWrap(True)
+        card_layout.addWidget(self.open_result)
+        layout.addWidget(card)
+
+        note, _ = self._new_card(
+            "If a check fails",
+            "The file stays unopened. A wrong password, wrong recipient key, "
+            "untrusted certificate, revoked identity, or changed package is rejected.",
+        )
+        layout.addWidget(note)
+        layout.addStretch()
+        return page
+
+    def _activity_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 12, 18)
+        layout.setSpacing(16)
+
+        card, card_layout = self._new_card(
+            "Recent actions",
+            "This list stays in memory for this app session. It does not save document names or passwords.",
+        )
+        self.activity_list = QListWidget()
+        self.activity_list.setMinimumHeight(320)
+        card_layout.addWidget(self.activity_list)
+        clear = QPushButton("Clear session history")
+        clear.setObjectName("secondary")
+        clear.clicked.connect(self.clear_activity)
+        card_layout.addWidget(clear, alignment=Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(card)
+        layout.addStretch()
+        return page
+
+    @staticmethod
+    def _identity_label(title: str, subtitle: str) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        heading = QLabel(title)
+        heading.setObjectName("eyebrow")
+        layout.addWidget(heading)
+        detail = QLabel(subtitle)
+        detail.setObjectName("muted")
+        layout.addWidget(detail)
+        return widget
+
+    def _show_page(self, index: int) -> None:
+        self.pages.setCurrentIndex(index)
+        title, subtitle, _ = self.PAGES[index]
+        self.page_title.setText(title)
+        self.page_subtitle.setText(subtitle)
+        for number, button in enumerate(self.nav_buttons):
+            button.setChecked(number == index)
+        self.apply_theme(self.theme.currentText())
+
+    def apply_theme(self, choice: str = "") -> None:
+        choice = choice or (self.theme.currentText() if hasattr(self, "theme") else "Dark")
+        colors = COLORS.get(choice, COLORS["Dark"])
+        self.setStyleSheet(Template(STYLESHEET).substitute(**colors))
+        for index, button in enumerate(self.nav_buttons):
+            color = colors["accent"] if button.isChecked() else colors["muted"]
+            button.setIcon(app_icon(self.PAGES[index][2], color, 19))
+        self.hero_icon.setPixmap(
+            app_icon("shield-check", colors["accent"], 58).pixmap(58, 58)
+        )
+
+    def _set_actions_enabled(self, enabled: bool) -> None:
+        for widget in (
+            self.protect_action,
+            self.open_action,
+            self.verify_action,
+            self.open_folder_button,
+            self.copy_pin_button,
+        ):
+            widget.setEnabled(enabled)
+
+    def _update_workspace(self) -> None:
+        ready = self.demo is not None
+        self.demo_badge.setText("DEMO READY" if ready else "DEMO NOT SET UP")
+        self._set_actions_enabled(ready and self.task is None)
+        if ready:
+            self.workspace_path.setText(str(self.demo.folder))
+        else:
+            self.workspace_path.setText("Run the sample to create your workspace.")
+
+    def _set_status(self, message: str, *, error: bool = False) -> None:
+        self.status_line.setText(message)
+        self.status_line.setProperty("error", error)
+        self.status_line.setStyleSheet(
+            f"color: {COLORS[self.theme.currentText()]['danger'] if error else ''};"
+        )
+
+    def _record(self, message: str) -> None:
+        stamp = self.status_line.time if False else ""
+        del stamp
+        from PySide6.QtCore import QTime
+
+        time_text = QTime.currentTime().toString("HH:mm:ss")
+        self.activity_list.insertItem(0, f"{time_text}  ·  {message}")
+
+    def _start(
+        self,
+        message: str,
+        operation: Callable[[Callable[[str], None]], object],
+    ) -> None:
         if self.task is not None:
             return
-        self.status.setText(message)
-        self._set_busy(True)
+        self._set_status(message)
+        self.progress_bar.show()
+        self._set_actions_enabled(False)
+        self.run_button.setEnabled(False)
+        self.advanced_button.setEnabled(False)
+
         task = Task(operation, self)
         self.task = task
+        task.progress.connect(self._set_status)
         task.finished_result.connect(self._finish)
         task.finished.connect(self._task_finished)
         task.finished.connect(task.deleteLater)
         task.start()
 
     def _finish(self, success: bool, value: object) -> None:
-        if success and isinstance(value, DemoFiles):
-            self.demo = value
-            folder = value.folder
-            self.status.setText(
-                "Example complete. The signature check passed and Bob opened "
-                "the file.\n"
-                f"Files: {folder}\n"
-                f"Encrypted package: {value.package.name}\n"
-                f"Recovered copy: {value.recovered.name}\n"
-                f"Demo root fingerprint: {value.pin}\n"
-                "This local example trusts the root it just created. Real use "
-                "requires checking a fingerprint through a separate trusted channel."
-            )
-        elif success:
-            self.status.setText(str(value))
+        if success and isinstance(value, JobResult):
+            if value.demo is not None:
+                self.demo = value.demo
+                self._update_workspace()
+                self._record("Complete example created and checked")
+            else:
+                self._record(value.title)
+            self._set_status(value.message)
+            if hasattr(self, "protect_result") and value.title == "Document protected":
+                self.protect_result.setText(value.message)
+            if hasattr(self, "open_result") and value.title in (
+                "Document opened",
+                "Signature checked",
+            ):
+                self.open_result.setText(value.message)
         else:
-            self.status.setText(f"Could not complete: {value}")
+            message = str(value)
+            self._set_status(f"Stopped: {message}", error=True)
+            self._record("An action was rejected")
+            QMessageBox.warning(self, "SecureDoc stopped", message)
 
     def _task_finished(self) -> None:
         self.task = None
-        self._set_busy(False)
+        self.progress_bar.hide()
+        self.run_button.setEnabled(True)
+        self.advanced_button.setEnabled(True)
+        self._update_workspace()
 
     def run_demo(self) -> None:
-        password = self.password.text()
-        self.password.clear()
+        password = self.password_field.text()
+        self.password_field.clear()
         if len(password) < 12:
             QMessageBox.warning(
                 self,
                 "Password too short",
-                "Enter a demo password with at least 12 characters.",
+                "Use a demo password with at least 12 characters.",
             )
             return
 
         self.demo = None
-        self._set_demo_actions(False)
+        self._update_workspace()
         self._start(
-            "Creating demo keys and running the example. This can take a minute…",
-            lambda: self._make_demo(password),
+            "Starting the local example…",
+            lambda report: self._make_demo(password, report),
         )
 
     @staticmethod
-    def _make_demo(password: str) -> DemoFiles:
+    def _make_demo(password: str, report: Callable[[str], None]) -> JobResult:
         folder = Path(tempfile.mkdtemp(prefix="SecureDoc-Demo-", dir=Path.home()))
         files = DemoFiles(
             folder=folder,
@@ -227,19 +826,24 @@ class EasyWindow(QWidget):
             alice_cert=folder / "alice.pem",
             bob_key=folder / "bob.key",
             bob_cert=folder / "bob.pem",
-            sample=folder / "sample.txt",
             pin="",
+            sample=folder / "sample.txt",
             package=folder / "sample.sdoc",
             recovered=folder / "sample-opened.txt",
         )
         try:
+            report("Creating the local root certificate…")
             files.pin = initialize_ca(
-                files.root_key, files.root_cert, password, files.crl
+                files.root_key,
+                files.root_cert,
+                password,
+                files.crl,
             )
             for name, key, cert in (
                 ("Alice", files.alice_key, files.alice_cert),
                 ("Bob", files.bob_key, files.bob_cert),
             ):
+                report(f"Creating {name}'s practice identity…")
                 issue_identity(
                     files.root_key,
                     files.root_cert,
@@ -256,6 +860,7 @@ class EasyWindow(QWidget):
                 "This is a sample document for the SecureDoc coursework demo.\n",
                 encoding="utf-8",
             )
+            report("Signing and encrypting the sample for Bob…")
             protect_file(
                 files.sample,
                 files.package,
@@ -267,6 +872,7 @@ class EasyWindow(QWidget):
                 password,
                 crl_path=files.crl,
             )
+            report("Checking the signature and opening Bob's copy…")
             verify_file(
                 files.package,
                 files.root_cert,
@@ -286,13 +892,155 @@ class EasyWindow(QWidget):
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             raise
-        return files
+
+        message = (
+            "The complete sample succeeded. Alice signed the file, the signature "
+            "was checked, and Bob opened it.\n"
+            f"Workspace: {folder}\n"
+            f"Protected package: {files.package.name}\n"
+            f"Opened copy: {files.recovered.name}\n"
+            f"Demo root fingerprint: {files.pin}\n"
+            "This practice run trusts the root it just created. Real use needs "
+            "independent fingerprint confirmation."
+        )
+        return JobResult("Demo completed", message, files)
+
+    def pick_document(self) -> None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose a document",
+            str(Path.home()),
+            "All files (*)",
+        )
+        if selected:
+            self.selected_document = selected
+            self.document_path.setText(selected)
+            self._set_status("Document selected. Choose Protect and verify when ready.")
+
+    def protect_own_file(self) -> None:
+        if self.demo is None:
+            return
+        if not self.selected_document:
+            self.pick_document()
+        if not self.selected_document:
+            return
+        password = self._ask_password("Protect a document")
+        if password is None:
+            return
+
+        demo = self.demo
+        source = Path(self.selected_document)
+        output = self._new_path(demo.folder, source.stem, ".sdoc")
+
+        def operation(report: Callable[[str], None]) -> JobResult:
+            report("Signing and encrypting the selected document…")
+            protect_file(
+                source,
+                output,
+                demo.alice_key,
+                demo.alice_cert,
+                demo.bob_cert,
+                demo.root_cert,
+                demo.pin,
+                password,
+                crl_path=demo.crl,
+            )
+            report("Checking the new package signature…")
+            verify_file(
+                output,
+                demo.root_cert,
+                demo.pin,
+                crl_path=demo.crl,
+            )
+            demo.package = output
+            self.selected_package = str(output)
+            return JobResult(
+                "Document protected",
+                f"Protected and signature checked.\nPackage saved: {output}",
+            )
+
+        self._start("Preparing to protect your file…", operation)
+
+    def pick_package(self) -> None:
+        start = str(self.demo.folder) if self.demo is not None else str(Path.home())
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose a SecureDoc package",
+            start,
+            "SecureDoc package (*.sdoc)",
+        )
+        if selected:
+            self.selected_package = selected
+            self.package_path.setText(selected)
+            self._set_status("Package selected. Choose an action.")
+
+    def open_own_file(self) -> None:
+        if self.demo is None:
+            return
+        if not self.selected_package:
+            self.pick_package()
+        if not self.selected_package:
+            return
+        password = self._ask_password("Open a protected file")
+        if password is None:
+            return
+
+        demo = self.demo
+        source = Path(self.selected_package)
+        output = self._new_path(demo.folder, f"{source.stem}-opened", ".txt")
+
+        def operation(report: Callable[[str], None]) -> JobResult:
+            report("Checking the signature and decrypting the file…")
+            original_name = recover_file(
+                source,
+                output,
+                demo.bob_key,
+                demo.bob_cert,
+                demo.root_cert,
+                demo.pin,
+                password,
+                crl_path=demo.crl,
+            )
+            return JobResult(
+                "Document opened",
+                f"Verified and opened successfully.\nRecovered copy: {output}\n"
+                f"Original filename: {original_name}",
+            )
+
+        self._start("Preparing to open the package…", operation)
+
+    def verify_own_file(self) -> None:
+        if self.demo is None:
+            return
+        if not self.selected_package:
+            self.pick_package()
+        if not self.selected_package:
+            return
+
+        demo = self.demo
+        package = Path(self.selected_package)
+
+        def operation(report: Callable[[str], None]) -> JobResult:
+            report("Checking signature and certificate trust…")
+            result = verify_file(
+                package,
+                demo.root_cert,
+                demo.pin,
+                crl_path=demo.crl,
+            )
+            return JobResult(
+                "Signature checked",
+                "Signature and certificate checks passed. The file was not decrypted.\n"
+                f"Signer: {result.signer_subject}\nPackage: {package}",
+            )
+
+        self._start("Preparing to check the signature…", operation)
 
     def _ask_password(self, title: str) -> str | None:
         password, accepted = QInputDialog.getText(
             self,
             title,
-            "Enter the demo key password:",
+            "Enter the same demo password:",
             QLineEdit.EchoMode.Password,
         )
         if not accepted:
@@ -301,7 +1049,7 @@ class EasyWindow(QWidget):
             QMessageBox.warning(
                 self,
                 "Password too short",
-                "The demo password must have at least 12 characters.",
+                "Use the same demo password with at least 12 characters.",
             )
             return None
         return password
@@ -315,114 +1063,21 @@ class EasyWindow(QWidget):
             number += 1
         return candidate
 
-    def protect_own_file(self) -> None:
+    def open_workspace(self) -> None:
         if self.demo is None:
             return
-        selected, _ = QFileDialog.getOpenFileName(
-            self, "Choose a document", str(Path.home()), "All files (*)"
-        )
-        if not selected:
-            return
-        password = self._ask_password("Protect a document")
-        if password is None:
-            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.demo.folder))):
+            self._set_status("Could not open the folder in your file manager.", error=True)
 
-        demo = self.demo
-        source = Path(selected)
-        output = self._new_path(demo.folder, source.stem, ".sdoc")
-
-        def operation() -> str:
-            protect_file(
-                source,
-                output,
-                demo.alice_key,
-                demo.alice_cert,
-                demo.bob_cert,
-                demo.root_cert,
-                demo.pin,
-                password,
-                crl_path=demo.crl,
-            )
-            verify_file(
-                output,
-                demo.root_cert,
-                demo.pin,
-                crl_path=demo.crl,
-            )
-            demo.package = output
-            return (
-                f"Protected and checked successfully.\nPackage: {output}\n"
-                "Alice signed it; Bob is the recipient."
-            )
-
-        self._start("Protecting the file and checking its signature…", operation)
-
-    def open_own_file(self) -> None:
+    def copy_fingerprint(self) -> None:
         if self.demo is None:
             return
-        selected, _ = QFileDialog.getOpenFileName(
-            self,
-            "Choose a protected package",
-            str(self.demo.folder),
-            "SecureDoc package (*.sdoc)",
-        )
-        if not selected:
-            return
-        password = self._ask_password("Open a protected file")
-        if password is None:
-            return
+        QApplication.clipboard().setText(self.demo.pin)
+        self._set_status("Demo fingerprint copied. It is public, not a password.")
 
-        demo = self.demo
-        source = Path(selected)
-        output = self._new_path(demo.folder, f"{source.stem}-opened", ".txt")
-
-        def operation() -> str:
-            original_name = recover_file(
-                source,
-                output,
-                demo.bob_key,
-                demo.bob_cert,
-                demo.root_cert,
-                demo.pin,
-                password,
-                crl_path=demo.crl,
-            )
-            return (
-                f"Verified and opened successfully.\nSaved copy: {output}\n"
-                f"Original name: {original_name}"
-            )
-
-        self._start("Checking the package and opening it…", operation)
-
-    def verify_own_file(self) -> None:
-        if self.demo is None:
-            return
-        selected, _ = QFileDialog.getOpenFileName(
-            self,
-            "Choose a package to check",
-            str(self.demo.folder),
-            "SecureDoc package (*.sdoc)",
-        )
-        if not selected:
-            return
-
-        demo = self.demo
-        package = Path(selected)
-
-        def operation() -> str:
-            result = verify_file(
-                package,
-                demo.root_cert,
-                demo.pin,
-                crl_path=demo.crl,
-            )
-            return (
-                "Signature and certificate checks passed. The file was not opened.\n"
-                f"Signer: {result.signer_subject}\n"
-                f"Package: {package}"
-            )
-
-        self._start("Checking the signature without opening the file…", operation)
+    def clear_activity(self) -> None:
+        self.activity_list.clear()
+        self._set_status("Session history cleared.")
 
     def open_advanced(self) -> None:
         from securedoc.gui.desktop import Desktop
@@ -432,6 +1087,20 @@ class EasyWindow(QWidget):
         self.advanced_window.show()
         self.advanced_window.raise_()
         self.advanced_window.activateWindow()
+
+    def _ask_theme_colors(self) -> dict[str, str]:
+        return COLORS.get(self.theme.currentText(), COLORS["Dark"])
+
+    def closeEvent(self, event) -> None:
+        if self.task is not None:
+            QMessageBox.information(
+                self,
+                "Please wait",
+                "Wait for the current file operation to finish before closing.",
+            )
+            event.ignore()
+            return
+        event.accept()
 
 
 def launch(*, smoke: bool = False) -> None:
