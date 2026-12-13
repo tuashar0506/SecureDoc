@@ -509,7 +509,8 @@ class EasyWindow(QWidget):
 
         workspace, workspace_layout = self._new_card(
             "Practice workspace",
-            "The app creates a fresh folder for each sample run. It will not replace old files.",
+            "The app creates a fresh folder for each sample run. "
+            "It will not replace old files.",
         )
         self.workspace_path = QLabel("Run the sample to create your workspace.")
         self.workspace_path.setObjectName("muted")
@@ -535,7 +536,8 @@ class EasyWindow(QWidget):
 
         flow, flow_layout = self._new_card(
             "How the example works",
-            "Alice signs and protects the file. Bob checks it and opens it with his key.",
+            "Alice signs and protects the file. Bob checks it and opens it "
+            "with his key.",
         )
         steps = QHBoxLayout()
         steps.setSpacing(10)
@@ -572,7 +574,8 @@ class EasyWindow(QWidget):
 
         card, card_layout = self._new_card(
             "Choose a document",
-            "SecureDoc reads your original file and creates a separate encrypted .sdoc package.",
+            "SecureDoc reads your original file and creates a separate "
+            "encrypted .sdoc package.",
         )
         row = QHBoxLayout()
         self.document_path = QLineEdit()
@@ -589,9 +592,13 @@ class EasyWindow(QWidget):
         identity.setObjectName("miniCard")
         identity_layout = QHBoxLayout(identity)
         identity_layout.setContentsMargins(14, 10, 14, 10)
-        identity_layout.addWidget(self._identity_label("ALICE SIGNS", "Your file gets a signature."))
+        identity_layout.addWidget(
+            self._identity_label("ALICE SIGNS", "Your file gets a signature.")
+        )
         identity_layout.addStretch()
-        identity_layout.addWidget(self._identity_label("BOB RECEIVES", "Only Bob's key opens it."))
+        identity_layout.addWidget(
+            self._identity_label("BOB RECEIVES", "Only Bob's key opens it.")
+        )
         card_layout.addWidget(identity)
 
         self.protect_result = QLabel(
@@ -677,7 +684,8 @@ class EasyWindow(QWidget):
 
         card, card_layout = self._new_card(
             "Recent actions",
-            "This list stays in memory for this app session. It does not save document names or passwords.",
+            "This list stays in memory for this app session. It does not "
+            "save document names or passwords.",
         )
         self.activity_list = QListWidget()
         self.activity_list.setMinimumHeight(320)
@@ -713,7 +721,8 @@ class EasyWindow(QWidget):
         self.apply_theme(self.theme.currentText())
 
     def apply_theme(self, choice: str = "") -> None:
-        choice = choice or (self.theme.currentText() if hasattr(self, "theme") else "Dark")
+        if not choice:
+            choice = self.theme.currentText() if hasattr(self, "theme") else "Dark"
         colors = COLORS.get(choice, COLORS["Dark"])
         self.setStyleSheet(Template(STYLESHEET).substitute(**colors))
         for index, button in enumerate(self.nav_buttons):
@@ -744,10 +753,9 @@ class EasyWindow(QWidget):
 
     def _set_status(self, message: str, *, error: bool = False) -> None:
         self.status_line.setText(message)
-        self.status_line.setProperty("error", error)
-        self.status_line.setStyleSheet(
-            f"color: {COLORS[self.theme.currentText()]['danger'] if error else ''};"
-        )
+        colors = COLORS.get(self.theme.currentText(), COLORS["Dark"])
+        status_color = colors["danger"] if error else colors["muted"]
+        self.status_line.setStyleSheet(f"color: {status_color};")
 
     def _record(self, message: str) -> None:
         time_text = QTime.currentTime().toString("HH:mm:ss")
@@ -1080,7 +1088,9 @@ class EasyWindow(QWidget):
         if self.demo is None:
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.demo.folder))):
-            self._set_status("Could not open the folder in your file manager.", error=True)
+            self._set_status(
+                "Could not open the folder in your file manager.", error=True
+            )
 
     def copy_fingerprint(self) -> None:
         if self.demo is None:
