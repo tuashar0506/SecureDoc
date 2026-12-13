@@ -7,7 +7,7 @@ from pathlib import Path
 from string import Template
 from typing import Callable
 
-from PySide6.QtCore import QThread, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QThread, QTime, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -240,6 +240,7 @@ class JobResult:
     title: str
     message: str
     demo: DemoFiles | None = None
+    selected_package: str | None = None
 
 
 class Task(QThread):
@@ -458,6 +459,16 @@ class EasyWindow(QWidget):
         hero_desc.setWordWrap(True)
         hero_copy.addWidget(hero_desc)
 
+        password_label = QLabel("Demo password · at least 12 characters")
+        password_label.setObjectName("smallTitle")
+        hero_copy.addWidget(password_label)
+        self.password_field = QLineEdit()
+        self.password_field.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password_field.setPlaceholderText("Enter a private practice password")
+        self.password_field.setAccessibleName("Demo password")
+        self.password_field.setClearButtonEnabled(True)
+        hero_copy.addWidget(self.password_field)
+
         self.run_button = QPushButton("Run the complete sample")
         self.run_button.setObjectName("primary")
         self.run_button.setMinimumHeight(46)
@@ -477,7 +488,7 @@ class EasyWindow(QWidget):
         for title, detail, symbol in (
             ("Private", "Only the chosen recipient can open it.", "AES-256"),
             ("Tamper checked", "A signature helps detect changes.", "RSA-PSS"),
-            ("Local first", "The demo keeps files on this device.", "OFFLINE"),
+            ("Local first", "Desktop work stays on this device.", "ON DEVICE"),
         ):
             card = QFrame()
             card.setObjectName("miniCard")
@@ -739,10 +750,6 @@ class EasyWindow(QWidget):
         )
 
     def _record(self, message: str) -> None:
-        stamp = self.status_line.time if False else ""
-        del stamp
-        from PySide6.QtCore import QTime
-
         time_text = QTime.currentTime().toString("HH:mm:ss")
         self.activity_list.insertItem(0, f"{time_text}  ·  {message}")
 
@@ -771,10 +778,17 @@ class EasyWindow(QWidget):
         if success and isinstance(value, JobResult):
             if value.demo is not None:
                 self.demo = value.demo
+                self.selected_package = str(value.demo.package)
+                self.package_path.setText(self.selected_package)
                 self._update_workspace()
                 self._record("Complete example created and checked")
             else:
                 self._record(value.title)
+            if value.selected_package is not None:
+                self.selected_package = value.selected_package
+                self.package_path.setText(self.selected_package)
+                if self.demo is not None:
+                    self.demo.package = Path(value.selected_package)
             self._set_status(value.message)
             if hasattr(self, "protect_result") and value.title == "Document protected":
                 self.protect_result.setText(value.message)
@@ -952,11 +966,10 @@ class EasyWindow(QWidget):
                 demo.pin,
                 crl_path=demo.crl,
             )
-            demo.package = output
-            self.selected_package = str(output)
             return JobResult(
                 "Document protected",
                 f"Protected and signature checked.\nPackage saved: {output}",
+                selected_package=str(output),
             )
 
         self._start("Preparing to protect your file…", operation)
@@ -1087,9 +1100,6 @@ class EasyWindow(QWidget):
         self.advanced_window.show()
         self.advanced_window.raise_()
         self.advanced_window.activateWindow()
-
-    def _ask_theme_colors(self) -> dict[str, str]:
-        return COLORS.get(self.theme.currentText(), COLORS["Dark"])
 
     def closeEvent(self, event) -> None:
         if self.task is not None:
