@@ -30,14 +30,17 @@ The example uses the same practice password for the CA, Alice, and Bob keys. Do 
 ## Protect your own document
 
 1. Select **Protect a file** in the left menu.
-2. Click **Browse** and choose a document.
-3. Click **Protect and verify**. Enter the same practice password when prompted.
-4. The new .sdoc file is saved in the demo workspace. Your original file stays where it is.
+2. Click **Browse** or drag a file from your file manager into the file field.
+3. Check the file size shown below the field. SecureDoc supports files up to 16 MiB.
+4. Click **Protect and verify**. Enter the same practice password when prompted.
+5. The new .sdoc file is saved in the demo workspace. Your original file stays where it is.
 
 ## Open or check a package
 
 1. Select **Open and verify**.
-2. Choose a .sdoc package. The sample package is preselected after the complete demo.
-3. Choose **Verify and open** and enter the practice password to recover the document. Or choose **Check signature only** to check the signature without decrypting.
+2. Choose a .sdoc package. The sample package is preselected after the complete demo. You can also drag a .sdoc file into the package field.
+3. Choose **Verify and open** and enter the practice password to recover the document.
+4. Or choose **Check signature only** to view the filename, signer, signer fingerprint, and recipient fingerprint without decrypting the file.
+5. To require one specific signer, paste that signer's SHA-256 fingerprint into the optional expected-signer field before checking.
 
-**Session activity** shows completed actions until you close the app. The Dark/Light selector changes the screen theme. **Open advanced tools** shows the detailed five-page interface.
+The **Certificates** page displays the public root, Alice, and Bob certificates, their expiry dates, and fingerprints. Use its copy buttons to copy a fingerprint. It never displays private keys. **Session activity** shows completed actions until you close the app. The Dark/Light selector changes the screen theme. **Open advanced tools** shows the detailed five-page interface.
