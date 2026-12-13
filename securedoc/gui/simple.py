@@ -750,7 +750,8 @@ class EasyWindow(QWidget):
         intro, _ = self._new_card(
             "Practice certificates",
             "These public certificates label the demo root, Alice, and Bob. "
-            "They do not prove a real person's identity. Private keys are never shown here.",
+            "They do not prove a real person's identity. "
+            "Private keys are never shown here.",
         )
         layout.addWidget(intro)
 
@@ -878,9 +879,10 @@ class EasyWindow(QWidget):
             self.verify_action,
             self.open_folder_button,
             self.copy_pin_button,
-            *self.certificate_copy_buttons.values(),
         ):
             widget.setEnabled(enabled)
+        for role, button in self.certificate_copy_buttons.items():
+            button.setEnabled(enabled and role in self.certificate_fingerprints)
 
     def _update_workspace(self) -> None:
         ready = self.demo is not None
